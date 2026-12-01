@@ -1,2 +1,12 @@
 .idea/
 agentic-ai-15-challenges.pdf
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets - never commit
+.env
+*.csv.bak
+jegan-hackathon*.csv
