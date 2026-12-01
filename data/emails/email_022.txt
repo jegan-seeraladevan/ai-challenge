@@ -1,0 +1,22 @@
+From: Neha Reddy <neha.reddy@precision-tooling-co.example>
+To: orders@meridiansupply.example
+Date: 2026-11-29
+Subject: Return request – MS-10350 – Brass Ball Valve 1/2 in (MS-VLV-0717)
+
+Hello Team,
+
+We received order MS-10350 on 2026-11-11. It included 1 x Brass Ball Valve 1/2 in, SKU MS-VLV-0717.
+
+We opened this unit and tried it on our line, but it is not suitable for our application, so we would like to return it. I know it has been opened and tested, so please tell me how you want to handle that.
+
+Could you please confirm the following:
+1. What restocking fee applies to this return, and is it a percentage or a flat amount?
+2. Is the return still within your allowed window, since delivery was on 2026-11-11?
+3. What is the return process? Do we need an RMA number, and who arranges the pickup or the courier?
+4. Will the refund be a credit note or go back to our bank account?
+
+The valve is in our stores and we can send it back along with the original packing slip. Please let me know the fee before we proceed so I can get approval from our purchase head.
+
+Thanks and regards,
+Neha Reddy
+Precision Tooling Co, Pune

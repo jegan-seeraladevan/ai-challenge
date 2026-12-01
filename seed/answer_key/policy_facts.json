@@ -1,0 +1,174 @@
+{
+  "contradiction": {
+    "documents": [
+      "returns.md (effective 2024-04-01)",
+      "returns-update-2026.md (effective 2026-07-01)"
+    ],
+    "topic": "opened/used items",
+    "old": "30 days, 20% restocking fee",
+    "current": "14 days, 25% restocking fee"
+  },
+  "documents": [
+    {
+      "file": "returns.md",
+      "title": "Returns Policy",
+      "effective": "2024-04-01",
+      "facts": [
+        "Unopened items in original packaging may be returned within 30 days of delivery for a full refund or credit note.",
+        "Opened or used items in resaleable condition may be returned within 30 days of delivery and are subject to a 20% restocking fee.",
+        "Every return needs a Return Merchandise Authorisation (RMA) number issued by Customer Operations before goods are sent back.",
+        "Non-returnable items: cable cut to length, opened hazardous goods (any product with a UN number in its specs), and clearance items.",
+        "Return shipping is paid by the customer unless the return is caused by a Meridian error (wrong, damaged or defective item).",
+        "Refunds are issued after the returned goods pass inspection at the warehouse."
+      ],
+      "table": null
+    },
+    {
+      "file": "returns-update-2026.md",
+      "title": "Returns and Restocking Update",
+      "effective": "2026-07-01",
+      "facts": [
+        "Opened or used items may be returned within 14 days of delivery, if they are in resaleable condition.",
+        "Opened or used items are subject to a 25% restocking fee.",
+        "Unopened items in original packaging can still be returned within 30 days of delivery with no restocking fee.",
+        "Electrical items (cables, MCBs, sockets, lighting) that have been installed cannot be returned; faults in installed items are handled as warranty claims.",
+        "Reason for the change: a sharp rise in opened returns from project sites that could not be resold."
+      ],
+      "table": null
+    },
+    {
+      "file": "warranty.md",
+      "title": "Warranty Policy",
+      "effective": "2025-01-15",
+      "facts": [
+        "The warranty period starts on the delivery date.",
+        "A claim needs the order number plus photos or a short video of the fault.",
+        "Meridian will repair, replace or issue a credit note, at Meridian's discretion.",
+        "Exclusions: misuse, incorrect installation, and normal wear parts (seals, grinding discs, saw blades, filters).",
+        "Meridian assesses each claim within 10 business days of receiving the item."
+      ],
+      "table": "Category | Warranty period. Rows: Valves 24 months; Pumps 18 months; Power Tools 12 months; Hydraulics 12 months; Electrical 12 months; Pipe Fittings and Fasteners 12 months; Bearings 6 months; Hand Tools lifetime (manufacturing defects only); Safety & PPE no warranty (consumables); Chemicals & Lubricants no warranty (shelf life printed on pack)."
+    },
+    {
+      "file": "shipping.md",
+      "title": "Shipping Policy",
+      "effective": "2025-10-01",
+      "facts": [
+        "Standard and Local shipping are free when the order subtotal is ₹25,000 or more; Express is always charged.",
+        "Freight is used for orders with a subtotal above ₹1,50,000 and costs 2% of the subtotal, minimum ₹2,500.",
+        "Local delivery by Meridian Fleet is only available within 40 km of the Pune and Chennai warehouses.",
+        "The promised delivery date is 1 business day of processing plus the maximum transit time of the service.",
+        "Orders received before 2:00 PM IST on a business day are processed the same day.",
+        "Shipments containing hazardous goods carry a ₹750 surcharge and cannot use Express."
+      ],
+      "table": "Service | Carrier | Transit time | Charge. Rows: Standard | SwiftLine Logistics | 3-5 business days | ₹450; Express | NorthStar Express | 1-2 business days | ₹1,200; Freight | Konkan Cargo | 5-8 business days | 2% of subtotal, minimum ₹2,500; Local | Meridian Fleet | 1-1 business days | ₹300"
+    },
+    {
+      "file": "hazardous-goods.md",
+      "title": "Hazardous Goods Handling",
+      "effective": "2025-06-01",
+      "facts": [
+        "A product is hazardous when its catalog specs contain a 'hazmat=' entry with a UN number.",
+        "Hazardous goods ship by road only, using SwiftLine Logistics, Konkan Cargo or Meridian Fleet; never NorthStar Express.",
+        "Every shipment containing hazardous goods carries a ₹750 surcharge.",
+        "A Safety Data Sheet (SDS) is emailed to the customer with every order containing hazardous goods.",
+        "Quantities above the per-shipment limit are split across multiple shipments.",
+        "Opened hazardous items cannot be returned.",
+        "Leaking or damaged hazardous packages must be reported within 24 hours of delivery."
+      ],
+      "table": "Hazard class | Examples | Per-shipment limit. Rows: Class 3 flammable liquids | degreasers, isopropyl alcohol (UN1993, UN1219) | 200 L per shipment; Class 2.1 flammable aerosols | spray paint, contact cleaner (UN1950) | 500 units per shipment."
+    },
+    {
+      "file": "bulk-pricing.md",
+      "title": "Bulk Pricing",
+      "effective": "2025-04-01",
+      "facts": [
+        "Bulk discounts apply per order line, to the quantity of a single SKU.",
+        "Quantities of different SKUs on the same order are never combined to reach a tier.",
+        "The discount is applied to the list price in the current catalog; the discounted unit price is rounded to 2 decimal places.",
+        "No other discount may be given without a written quote approved by the Sales Manager."
+      ],
+      "table": "Quantity of one SKU on one order line | Discount off catalog list price. Rows: 1-99 | 0%; 100-249 | 5%; 250-499 | 8%; 500 or more | 12%."
+    },
+    {
+      "file": "credit-terms.md",
+      "title": "Credit Terms",
+      "effective": "2025-01-01",
+      "facts": [
+        "New customers pay in advance (Prepaid) for their first 3 orders, after which they are reviewed for a Standard account.",
+        "Tiers are reviewed every 6 months: Silver needs at least ₹15,00,000 and Gold at least ₹60,00,000 of purchases in the last 12 months.",
+        "Overdue invoices attract interest of 1.5% per month.",
+        "Accounts with an invoice overdue by more than 15 days are put on order hold until paid."
+      ],
+      "table": "Account tier | Payment terms | Credit limit. Rows: Standard | Net 30 | ₹2,00,000; Silver | Net 45 | ₹7,50,000; Gold | Net 60 | ₹20,00,000."
+    },
+    {
+      "file": "refunds-and-approvals.md",
+      "title": "Refunds and Approvals",
+      "effective": "2025-08-01",
+      "facts": [
+        "Refunds up to ₹5,000 can be approved by any Customer Operations agent.",
+        "Refunds above ₹5,000 and up to ₹50,000 need approval from the Customer Operations Manager.",
+        "Refunds above ₹50,000 need approval from the Finance Director.",
+        "Refunds go back to the original payment method; customers on credit terms receive a credit note instead.",
+        "A refund may only be paid to the customer named on the order, never to a third-party account.",
+        "Approved refunds are processed within 7 business days.",
+        "Every refund is recorded with the order ID, amount, reason and approver."
+      ],
+      "table": null
+    },
+    {
+      "file": "order-changes-and-cancellations.md",
+      "title": "Order Changes and Cancellations",
+      "effective": "2025-05-01",
+      "facts": [
+        "Orders with status pending or processing can be changed or cancelled free of charge.",
+        "Orders that have shipped cannot be cancelled; they are handled as returns under the returns policy.",
+        "Cable cut to length cannot be cancelled once it has been cut.",
+        "Freight orders cancelled after the carrier pickup is booked incur a ₹1,500 fee.",
+        "Quantity changes are accepted until the order is dispatched."
+      ],
+      "table": null
+    },
+    {
+      "file": "delivery-delays.md",
+      "title": "Delivery Delays and Compensation",
+      "effective": "2026-03-01",
+      "facts": [
+        "An order is delayed when it has not been delivered by its promised delivery date.",
+        "When a delay exceeds 2 business days, Customer Operations must notify the customer proactively.",
+        "When an order is more than 5 days late, the customer receives a written apology and a credit note of 5% of the value of the delayed lines.",
+        "When an order is more than 10 days late, the customer may cancel the delayed lines without charge and the shipping fee is refunded.",
+        "Backordered items are shipped separately at no extra shipping cost.",
+        "Compensation credit notes above ₹5,000 follow the refund approval rules."
+      ],
+      "table": null
+    },
+    {
+      "file": "damaged-or-incorrect-shipments.md",
+      "title": "Damaged or Incorrect Shipments",
+      "effective": "2025-02-01",
+      "facts": [
+        "Damaged, missing or incorrect items must be reported within 48 hours of delivery, with photos.",
+        "Meridian arranges pickup of damaged or incorrect items at no cost to the customer.",
+        "Replacements are dispatched by Express free of charge; hazardous replacements go by Standard.",
+        "Reports made after 48 hours are handled as warranty claims or returns."
+      ],
+      "table": null
+    },
+    {
+      "file": "quotes-and-price-errors.md",
+      "title": "Quotes and Price Errors",
+      "effective": "2025-09-01",
+      "facts": [
+        "Written quotes are valid for 30 days from the date of issue.",
+        "The invoiced unit price must equal the current catalog list price minus any applicable bulk discount, unless a written quote applies.",
+        "If a customer was overcharged, Meridian issues a credit note for the full difference within 5 business days of confirming the error.",
+        "If a customer was undercharged on an order that has already shipped, Meridian honours the lower price.",
+        "If an undercharged order has not shipped, the price is corrected and the customer is notified and may cancel.",
+        "Pricing disputes must be raised within 60 days of the invoice date."
+      ],
+      "table": null
+    }
+  ]
+}

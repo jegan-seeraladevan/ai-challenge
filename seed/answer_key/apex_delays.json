@@ -1,0 +1,37 @@
+[
+  {
+    "order_id": "MS-10249",
+    "promised_date": "2026-10-26",
+    "days_late": 36,
+    "backordered_sku": "MS-FIT-0546",
+    "back_in_stock_now": true
+  },
+  {
+    "order_id": "MS-10283",
+    "promised_date": "2026-11-04",
+    "days_late": 27,
+    "backordered_sku": "MS-VLV-0819",
+    "back_in_stock_now": true
+  },
+  {
+    "order_id": "MS-10322",
+    "promised_date": "2026-11-11",
+    "days_late": 20,
+    "backordered_sku": "MS-ELC-0228",
+    "back_in_stock_now": true
+  },
+  {
+    "order_id": "MS-10408",
+    "promised_date": "2026-11-23",
+    "days_late": 8,
+    "backordered_sku": "MS-TOL-0926",
+    "back_in_stock_now": false
+  },
+  {
+    "order_id": "MS-10414",
+    "promised_date": "2026-11-23",
+    "days_late": 8,
+    "backordered_sku": "MS-FIT-0449",
+    "back_in_stock_now": false
+  }
+]

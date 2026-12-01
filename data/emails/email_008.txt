@@ -1,0 +1,22 @@
+From: Meena Patel <meena.patel@apex-industries.example>
+To: orders@meridiansupply.example
+Date: 2026-11-27
+Subject: Reorder of MS-10384 plus additional gloves
+
+Hello Team,
+
+We would like to place a repeat order identical to MS-10384. Please keep the same items and quantities as that order, and ship to the same address as before.
+
+In addition to that, please add the following item to this order:
+
+SKU MS-PPE-0603 (Industrial Nitrile Gloves XL) - 40 boxes of 100
+
+Kindly send us the updated proforma invoice with the combined total, and confirm the expected dispatch date once you have checked stock. If any part of the order is not available right now, let me know before dispatching so we can decide whether to wait or split the shipment.
+
+Our payment terms and GST details remain the same as on the earlier order.
+
+Please acknowledge receipt of this email.
+
+Thanks and regards,
+Meena Patel
+Apex Industries Pvt Ltd, Pune

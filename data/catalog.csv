@@ -1,0 +1,201 @@
+sku,name,category,unit,unit_price,stock,specs
+MS-VLV-0106,Brass Ball Valve 3/4 in,Valves,each,940.00,246,material=Brass; size=3/4 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0127,Brass Swing Check Valve 1/2 in,Valves,each,900.00,293,material=Brass; size=1/2 in; pressure=PN25
+MS-VLV-0200,Brass Ball Valve 2 in,Valves,each,1820.00,40,material=Brass; size=2 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0304,SS316 Ball Valve 1-1/2 in,Valves,each,2445.00,104,material=SS316; size=1-1/2 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0326,Ductile Iron Butterfly Valve 8 in,Valves,each,8460.00,0,material=Ductile Iron; size=8 in; operation=lever; seat=EPDM
+MS-VLV-0385,SS316 Needle Valve 1/4 in,Valves,each,1400.00,45,material=SS316; size=1/4 in; pressure=6000 PSI
+MS-VLV-0530,SS316 Swing Check Valve 1/2 in,Valves,each,1440.00,0,material=SS316; size=1/2 in; pressure=PN25
+MS-VLV-0560,Brass Swing Check Valve 1 in,Valves,each,1305.00,46,material=Brass; size=1 in; pressure=PN25
+MS-VLV-0618,Cast Iron Gate Valve 2 in,Valves,each,2200.00,127,material=Cast Iron; size=2 in; pressure=PN16; ends=flanged
+MS-VLV-0659,SS316 Swing Check Valve 1 in,Valves,each,2090.00,106,material=SS316; size=1 in; pressure=PN25
+MS-VLV-0675,SS316 Ball Valve 1/2 in,Valves,each,1040.00,90,material=SS316; size=1/2 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0704,Brass Ball Valve 1 in,Valves,each,1235.00,123,material=Brass; size=1 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0717,Brass Ball Valve 1/2 in,Valves,each,650.00,0,material=Brass; size=1/2 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0766,Bronze Gate Valve 3 in,Valves,each,5105.00,171,material=Bronze; size=3 in; pressure=PN16; ends=flanged
+MS-VLV-0819,SS316 Ball Valve 2 in,Valves,each,2910.00,116,material=SS316; size=2 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0834,SS316 Needle Valve 1/2 in,Valves,each,2030.00,39,material=SS316; size=1/2 in; pressure=6000 PSI
+MS-VLV-0878,Brass Ball Valve 1-1/2 in,Valves,each,1530.00,25,material=Brass; size=1-1/2 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0926,Bronze Gate Valve 2 in,Valves,each,3520.00,53,material=Bronze; size=2 in; pressure=PN16; ends=flanged
+MS-VLV-0929,Carbon Steel Ball Valve 2 in,Valves,each,2365.00,67,material=Carbon Steel; size=2 in; pressure=600 PSI WOG; ends=threaded BSP
+MS-VLV-0991,Ductile Iron Butterfly Valve 4 in,Valves,each,5220.00,0,material=Ductile Iron; size=4 in; operation=lever; seat=EPDM
+MS-FIT-0103,SS304 Coupling 2 in,Pipe Fittings,each,275.00,100,material=SS304; size=2 in; ends=threaded
+MS-FIT-0209,SS304 Elbow 90deg 1 in,Pipe Fittings,each,280.00,64,material=SS304; size=1 in; ends=threaded
+MS-FIT-0215,Brass Equal Tee 1/2 in,Pipe Fittings,each,160.00,112,material=Brass; size=1/2 in; ends=threaded
+MS-FIT-0262,GI Equal Tee 2 in,Pipe Fittings,each,395.00,74,material=GI; size=2 in; ends=threaded
+MS-FIT-0283,Brass Coupling 1 in,Pipe Fittings,each,130.00,56,material=Brass; size=1 in; ends=threaded
+MS-FIT-0370,GI Coupling 2 in,Pipe Fittings,each,220.00,109,material=GI; size=2 in; ends=threaded
+MS-FIT-0401,Brass Union 1/2 in,Pipe Fittings,each,260.00,80,material=Brass; size=1/2 in; ends=threaded
+MS-FIT-0449,SS304 Coupling 1/2 in,Pipe Fittings,each,145.00,0,material=SS304; size=1/2 in; ends=threaded
+MS-FIT-0546,GI Elbow 90deg 1 in,Pipe Fittings,each,225.00,253,material=GI; size=1 in; ends=threaded
+MS-FIT-0565,GI Elbow 90deg 2 in,Pipe Fittings,each,295.00,0,material=GI; size=2 in; ends=threaded
+MS-FIT-0613,SS304 Equal Tee 2 in,Pipe Fittings,each,485.00,17,material=SS304; size=2 in; ends=threaded
+MS-FIT-0620,SS304 Elbow 90deg 1/2 in,Pipe Fittings,each,190.00,84,material=SS304; size=1/2 in; ends=threaded
+MS-FIT-0757,Brass Elbow 90deg 1/2 in,Pipe Fittings,each,120.00,127,material=Brass; size=1/2 in; ends=threaded
+MS-FIT-0837,GI Coupling 1/2 in,Pipe Fittings,each,115.00,54,material=GI; size=1/2 in; ends=threaded
+MS-FIT-0840,Brass Equal Tee 1 in,Pipe Fittings,each,230.00,222,material=Brass; size=1 in; ends=threaded
+MS-FIT-0881,SS304 Equal Tee 1/2 in,Pipe Fittings,each,255.00,0,material=SS304; size=1/2 in; ends=threaded
+MS-FIT-0888,GI Coupling 1 in,Pipe Fittings,each,170.00,152,material=GI; size=1 in; ends=threaded
+MS-FIT-0997,GI Equal Tee 1 in,Pipe Fittings,each,300.00,57,material=GI; size=1 in; ends=threaded
+MS-FST-0102,Zinc Plated Hex Bolt M8x40,Fasteners,box of 100,650.00,188,grade=Zinc Plated; size=M8x40; standard=IS 1364
+MS-FST-0160,Zinc Plated Hex Nut M16,Fasteners,box of 100,515.00,88,grade=Zinc Plated; size=M16; standard=IS 1364
+MS-FST-0269,Grade 12.9 Socket Head Cap Screw M8x30,Fasteners,box of 100,1305.00,0,grade=Grade 12.9; size=M8x30
+MS-FST-0319,SS304 Flat Washer M10,Fasteners,box of 100,350.00,124,grade=SS304; size=M10
+MS-FST-0372,SS304 Hex Bolt M16x80,Fasteners,box of 100,2445.00,19,grade=SS304; size=M16x80; standard=IS 1364
+MS-FST-0393,SS304 Hex Bolt M10x50,Fasteners,box of 100,1510.00,41,grade=SS304; size=M10x50; standard=IS 1364
+MS-FST-0489,Grade 8.8 Hex Nut M8,Fasteners,box of 100,285.00,23,grade=Grade 8.8; size=M8; standard=IS 1364
+MS-FST-0500,Zinc Plated Hex Bolt M12x60,Fasteners,box of 100,1235.00,75,grade=Zinc Plated; size=M12x60; standard=IS 1364
+MS-FST-0511,SS304 Hex Bolt M12x60,Fasteners,box of 100,1975.00,0,grade=SS304; size=M12x60; standard=IS 1364
+MS-FST-0534,Zinc Plated Flat Washer M8,Fasteners,box of 100,150.00,25,grade=Zinc Plated; size=M8
+MS-FST-0566,Grade 12.9 Socket Head Cap Screw M10x40,Fasteners,box of 100,1710.00,0,grade=Grade 12.9; size=M10x40
+MS-FST-0670,Zinc Plated Flat Washer M12,Fasteners,box of 100,285.00,77,grade=Zinc Plated; size=M12
+MS-FST-0778,SS304 Hex Nut M10,Fasteners,box of 100,510.00,161,grade=SS304; size=M10; standard=IS 1364
+MS-FST-0814,SS304 Hex Bolt M8x40,Fasteners,box of 100,1040.00,109,grade=SS304; size=M8x40; standard=IS 1364
+MS-FST-0849,Grade 12.9 Socket Head Cap Screw M6x25,Fasteners,box of 100,900.00,31,grade=Grade 12.9; size=M6x25
+MS-FST-0903,Zinc Plated Hex Bolt M10x50,Fasteners,box of 100,940.00,0,grade=Zinc Plated; size=M10x50; standard=IS 1364
+MS-FST-0904,SS304 Flat Washer M8,Fasteners,box of 100,240.00,257,grade=SS304; size=M8
+MS-FST-0986,Zinc Plated Hex Nut M10,Fasteners,box of 100,320.00,0,grade=Zinc Plated; size=M10; standard=IS 1364
+MS-BRG-0140,Chrome Steel Deep Groove Ball Bearing 6206,Bearings,each,660.00,14,material=Chrome Steel; series=6206; seal=2RS
+MS-BRG-0142,Chrome Steel Deep Groove Ball Bearing 6308,Bearings,each,910.00,201,material=Chrome Steel; series=6308; seal=2RS
+MS-BRG-0206,Chrome Steel Deep Groove Ball Bearing 6204,Bearings,each,405.00,151,material=Chrome Steel; series=6204; seal=2RS
+MS-BRG-0231,Chrome Steel Deep Groove Ball Bearing 6202,Bearings,each,280.00,52,material=Chrome Steel; series=6202; seal=2RS
+MS-BRG-0316,Chrome Steel Deep Groove Ball Bearing 6305,Bearings,each,785.00,0,material=Chrome Steel; series=6305; seal=2RS
+MS-BRG-0356,Cast Iron housing Pillow Block Bearing UCP205,Bearings,each,1250.00,39,material=Cast Iron housing; series=UCP205
+MS-BRG-0416,Chrome Steel Taper Roller Bearing 30206,Bearings,each,1380.00,161,material=Chrome Steel; series=30206
+MS-BRG-0463,Stainless Steel Deep Groove Ball Bearing 6206,Bearings,each,1055.00,0,material=Stainless Steel; series=6206; seal=2RS
+MS-BRG-0467,Stainless Steel Deep Groove Ball Bearing 6204,Bearings,each,650.00,25,material=Stainless Steel; series=6204; seal=2RS
+MS-BRG-0474,Chrome Steel Needle Roller Bearing NK20/20,Bearings,each,420.00,19,material=Chrome Steel; series=NK20/20
+MS-BRG-0517,Stainless Steel Deep Groove Ball Bearing 6305,Bearings,each,1255.00,155,material=Stainless Steel; series=6305; seal=2RS
+MS-BRG-0674,Stainless Steel Deep Groove Ball Bearing 6308,Bearings,each,1455.00,264,material=Stainless Steel; series=6308; seal=2RS
+MS-BRG-0783,Stainless Steel Deep Groove Ball Bearing 6205,Bearings,each,850.00,79,material=Stainless Steel; series=6205; seal=2RS
+MS-BRG-0799,Chrome Steel Needle Roller Bearing NK25/20,Bearings,each,610.00,26,material=Chrome Steel; series=NK25/20
+MS-BRG-0899,Chrome Steel Deep Groove Ball Bearing 6205,Bearings,each,530.00,452,material=Chrome Steel; series=6205; seal=2RS
+MS-BRG-0916,Cast Iron housing Pillow Block Bearing UCP208,Bearings,each,2375.00,69,material=Cast Iron housing; series=UCP208
+MS-BRG-0982,Stainless Steel Deep Groove Ball Bearing 6202,Bearings,each,450.00,142,material=Stainless Steel; series=6202; seal=2RS
+MS-BRG-0996,Chrome Steel Taper Roller Bearing 32208,Bearings,each,1805.00,105,material=Chrome Steel; series=32208
+MS-TOL-0186,Drop Forged Steel Adjustable Wrench 8 in,Hand Tools,each,520.00,122,material=Drop Forged Steel; size=8 in
+MS-TOL-0195,Drop Forged Steel Adjustable Wrench 10 in,Hand Tools,each,755.00,124,material=Drop Forged Steel; size=10 in
+MS-TOL-0251,Chrome Vanadium Screwdriver Set 6-pc,Hand Tools,set,650.00,20,material=Chrome Vanadium; pieces=6-pc; handle=insulated 1000V
+MS-TOL-0304,Cast Iron Pipe Wrench 18 in,Hand Tools,each,1380.00,77,material=Cast Iron; size=18 in
+MS-TOL-0331,Aluminium Pipe Wrench 18 in,Hand Tools,each,2205.00,39,material=Aluminium; size=18 in
+MS-TOL-0341,Forged Steel Ball Pein Hammer 1 kg,Hand Tools,each,865.00,17,material=Forged Steel; weight=1 kg; handle=fibreglass
+MS-TOL-0391,Forged Steel Ball Pein Hammer 500 g,Hand Tools,each,480.00,47,material=Forged Steel; weight=500 g; handle=fibreglass
+MS-TOL-0418,Chrome Vanadium Torque Wrench 3/4 in drive,Hand Tools,each,9120.00,11,material=Chrome Vanadium; drive=3/4 in drive; accuracy=+/-4%
+MS-TOL-0444,Chrome Vanadium Combination Spanner Set 8-pc,Hand Tools,set,1200.00,93,material=Chrome Vanadium; pieces=8-pc; sizes=metric
+MS-TOL-0628,Cast Iron Pipe Wrench 12 in,Hand Tools,each,950.00,204,material=Cast Iron; size=12 in
+MS-TOL-0735,Chrome Vanadium Combination Spanner Set 12-pc,Hand Tools,set,1740.00,52,material=Chrome Vanadium; pieces=12-pc; sizes=metric
+MS-TOL-0749,Chrome Vanadium Combination Spanner Set 25-pc,Hand Tools,set,2280.00,53,material=Chrome Vanadium; pieces=25-pc; sizes=metric
+MS-TOL-0775,Drop Forged Steel Adjustable Wrench 12 in,Hand Tools,each,990.00,0,material=Drop Forged Steel; size=12 in
+MS-TOL-0780,Chrome Vanadium Torque Wrench 1/2 in drive,Hand Tools,each,6960.00,85,material=Chrome Vanadium; drive=1/2 in drive; accuracy=+/-4%
+MS-TOL-0789,Aluminium Pipe Wrench 24 in,Hand Tools,each,2890.00,0,material=Aluminium; size=24 in
+MS-TOL-0870,Aluminium Pipe Wrench 12 in,Hand Tools,each,1520.00,232,material=Aluminium; size=12 in
+MS-TOL-0926,Chrome Vanadium Torque Wrench 1/4 in drive,Hand Tools,each,4800.00,0,material=Chrome Vanadium; drive=1/4 in drive; accuracy=+/-4%
+MS-TOL-0939,Cast Iron Pipe Wrench 24 in,Hand Tools,each,1805.00,37,material=Cast Iron; size=24 in
+MS-PWR-0119,Corded Circular Saw 185 mm,Power Tools,each,6800.00,61,type=Corded; blade=185 mm
+MS-PWR-0183,Corded Magnetic Drill 50 mm,Power Tools,each,61375.00,2,type=Corded; capacity=50 mm
+MS-PWR-0317,Corded SDS-Plus Rotary Hammer 26 mm,Power Tools,each,8900.00,28,type=Corded SDS-Plus; capacity=26 mm
+MS-PWR-0359,Corded Bench Grinder 150 mm,Power Tools,each,6200.00,377,type=Corded; wheel=150 mm; voltage=230V
+MS-PWR-0385,Corded Angle Grinder 180 mm,Power Tools,each,5935.00,235,type=Corded; disc=180 mm; voltage=230V
+MS-PWR-0435,Corded SDS-Plus Rotary Hammer 32 mm,Power Tools,each,10620.00,15,type=Corded SDS-Plus; capacity=32 mm
+MS-PWR-0436,Corded Bench Grinder 200 mm,Power Tools,each,7920.00,338,type=Corded; wheel=200 mm; voltage=230V
+MS-PWR-0446,Cordless 18V Impact Wrench 1/2 in drive,Power Tools,each,15200.00,75,type=Cordless 18V; drive=1/2 in drive
+MS-PWR-0489,Corded 2000W Heat Gun standard,Power Tools,each,2400.00,89,type=Corded 2000W; nozzle=standard
+MS-PWR-0532,Corded Magnetic Drill 32 mm,Power Tools,each,42000.00,1,type=Corded; capacity=32 mm
+MS-PWR-0566,Corded Circular Saw 235 mm,Power Tools,each,8335.00,123,type=Corded; blade=235 mm
+MS-PWR-0582,Corded Jigsaw 26 mm,Power Tools,each,4200.00,259,type=Corded; stroke=26 mm
+MS-PWR-0653,Cordless 18V Drill Driver 13 mm,Power Tools,each,7800.00,48,type=Cordless 18V; chuck=13 mm; battery=2 x 4.0Ah
+MS-PWR-0868,Cordless 20V Drill Driver 13 mm,Power Tools,each,12480.00,8,type=Cordless 20V; chuck=13 mm; battery=2 x 4.0Ah
+MS-PWR-0871,Corded Angle Grinder 125 mm,Power Tools,each,4350.00,63,type=Corded; disc=125 mm; voltage=230V
+MS-PWR-0880,Corded Angle Grinder 100 mm,Power Tools,each,3600.00,4,type=Corded; disc=100 mm; voltage=230V
+MS-PWR-0952,Corded Polisher 180 mm,Power Tools,each,5600.00,29,type=Corded; pad=180 mm
+MS-PWR-0955,Pneumatic Impact Wrench 1/2 in drive,Power Tools,each,9500.00,53,type=Pneumatic; drive=1/2 in drive
+MS-PPE-0117,Steel Toe Safety Shoes UK 10,Safety & PPE,pair,4350.00,8,type=Steel Toe; size=UK 10; standard=IS 15298
+MS-PPE-0195,P2 Half-Face Respirator M,Safety & PPE,each,2400.00,126,filter=P2; size=M
+MS-PPE-0327,Blue Safety Helmet IS 2925,Safety & PPE,each,365.00,38,colour=Blue; standard=IS 2925
+MS-PPE-0347,Steel Toe Safety Shoes UK 11,Safety & PPE,pair,5180.00,100,type=Steel Toe; size=UK 11; standard=IS 15298
+MS-PPE-0350,Steel Toe Safety Shoes UK 8,Safety & PPE,pair,2680.00,0,type=Steel Toe; size=UK 8; standard=IS 15298
+MS-PPE-0402,White Safety Helmet IS 2925,Safety & PPE,each,450.00,0,colour=White; standard=IS 2925
+MS-PPE-0414,SNR 32 dB Ear Muffs headband,Safety & PPE,each,1200.00,210,rating=SNR 32 dB; fit=headband
+MS-PPE-0515,Industrial Nitrile Gloves S,Safety & PPE,box of 100,650.00,0,grade=Industrial; size=S; thickness=8 mil
+MS-PPE-0559,Steel Toe Safety Shoes UK 9,Safety & PPE,pair,3515.00,63,type=Steel Toe; size=UK 9; standard=IS 15298
+MS-PPE-0588,Yellow Safety Helmet IS 2925,Safety & PPE,each,280.00,64,colour=Yellow; standard=IS 2925
+MS-PPE-0603,Industrial Nitrile Gloves XL,Safety & PPE,box of 100,1530.00,25,grade=Industrial; size=XL; thickness=8 mil
+MS-PPE-0669,Tinted Safety Goggles EN166,Safety & PPE,each,350.00,102,lens=Tinted; standard=EN166
+MS-PPE-0762,Steel Toe Safety Shoes UK 7,Safety & PPE,pair,1850.00,7,type=Steel Toe; size=UK 7; standard=IS 15298
+MS-PPE-0808,Clear Safety Goggles EN166,Safety & PPE,each,220.00,86,lens=Clear; standard=EN166
+MS-PPE-0809,Class 2 Hi-Vis Vest L,Safety & PPE,each,275.00,89,class=Class 2; size=L
+MS-PPE-0829,Class 2 Hi-Vis Vest XL,Safety & PPE,each,360.00,24,class=Class 2; size=XL
+MS-PPE-0877,Industrial Nitrile Gloves M,Safety & PPE,box of 100,940.00,40,grade=Industrial; size=M; thickness=8 mil
+MS-PPE-0912,Class 2 Hi-Vis Vest M,Safety & PPE,each,190.00,21,class=Class 2; size=M
+MS-ELC-0182,SP MCB 32A,Electrical,each,455.00,17,poles=SP; rating=32A; curve=C; breaking=10kA
+MS-ELC-0228,IP65 LED High Bay Light 150W,Electrical,each,7340.00,133,type=IP65; wattage=150W
+MS-ELC-0379,FR PVC Insulated Copper Cable 4 sq mm,Electrical,coil (100 m),6445.00,28,type=FR PVC Insulated; size=4 sq mm; cores=single
+MS-ELC-0396,FR PVC Insulated Copper Cable 1.5 sq mm,Electrical,coil (100 m),2800.00,25,type=FR PVC Insulated; size=1.5 sq mm; cores=single
+MS-ELC-0412,Nylon Cable Gland PG21,Electrical,each,260.00,78,material=Nylon; size=PG21
+MS-ELC-0513,Nylon Cable Gland PG9,Electrical,each,135.00,47,material=Nylon; size=PG9
+MS-ELC-0549,FR PVC Insulated Copper Cable 6 sq mm,Electrical,coil (100 m),9095.00,120,type=FR PVC Insulated; size=6 sq mm; cores=single
+MS-ELC-0550,IP67 3-pin Industrial Socket 16A,Electrical,each,950.00,28,type=IP67 3-pin; rating=16A
+MS-ELC-0580,SP MCB 6A,Electrical,each,240.00,163,poles=SP; rating=6A; curve=C; breaking=10kA
+MS-ELC-0606,FR PVC Insulated Copper Cable 2.5 sq mm,Electrical,coil (100 m),4320.00,214,type=FR PVC Insulated; size=2.5 sq mm; cores=single
+MS-ELC-0613,SP MCB 63A,Electrical,each,565.00,98,poles=SP; rating=63A; curve=C; breaking=10kA
+MS-ELC-0653,IP67 3-pin Industrial Socket 32A,Electrical,each,1380.00,85,type=IP67 3-pin; rating=32A
+MS-ELC-0683,DP MCB 16A,Electrical,each,555.00,81,poles=DP; rating=16A; curve=C; breaking=10kA
+MS-ELC-0710,DP MCB 6A,Electrical,each,385.00,61,poles=DP; rating=6A; curve=C; breaking=10kA
+MS-ELC-0806,Brass Cable Gland PG9,Electrical,each,85.00,66,material=Brass; size=PG9
+MS-ELC-0817,DP MCB 32A,Electrical,each,730.00,91,poles=DP; rating=32A; curve=C; breaking=10kA
+MS-ELC-0867,DP MCB 63A,Electrical,each,900.00,25,poles=DP; rating=63A; curve=C; breaking=10kA
+MS-ELC-0945,IP65 LED High Bay Light 200W,Electrical,each,9375.00,290,type=IP65; wattage=200W
+MS-HYD-0294,Steel Quick Release Coupler 3/8 in,Hydraulics,each,940.00,128,type=Steel; size=3/8 in
+MS-HYD-0340,Cast Iron Gear Pump 8 cc,Hydraulics,each,12500.00,55,type=Cast Iron; displacement=8 cc
+MS-HYD-0345,Solenoid 24VDC Directional Control Valve CETOP 5,Hydraulics,each,10730.00,0,type=Solenoid 24VDC; size=CETOP 5
+MS-HYD-0430,2SN Hydraulic Hose 1/4 in,Hydraulics,metre,420.00,460,type=2SN; bore=1/4 in; pressure=400 bar
+MS-HYD-0441,Double Acting Hydraulic Cylinder 50x300 mm,Hydraulics,each,18000.00,80,type=Double Acting; bore x stroke=50x300 mm; pressure=160 bar
+MS-HYD-0454,Spin-on Return Line Filter 10 micron,Hydraulics,each,1900.00,103,type=Spin-on; rating=10 micron
+MS-HYD-0487,Steel Quick Release Coupler 1/2 in,Hydraulics,each,1235.00,301,type=Steel; size=1/2 in
+MS-HYD-0493,Cast Iron Gear Pump 12 cc,Hydraulics,each,17645.00,29,type=Cast Iron; displacement=12 cc
+MS-HYD-0521,Spin-on Return Line Filter 25 micron,Hydraulics,each,2755.00,0,type=Spin-on; rating=25 micron
+MS-HYD-0567,Double Acting Hydraulic Cylinder 80x500 mm,Hydraulics,each,34200.00,1,type=Double Acting; bore x stroke=80x500 mm; pressure=160 bar
+MS-HYD-0657,2SN Hydraulic Hose 3/8 in,Hydraulics,metre,610.00,51,type=2SN; bore=3/8 in; pressure=400 bar
+MS-HYD-0666,Double Acting Hydraulic Cylinder 63x400 mm,Hydraulics,each,26100.00,3,type=Double Acting; bore x stroke=63x400 mm; pressure=160 bar
+MS-HYD-0686,Cast Iron Gear Pump 16 cc,Hydraulics,each,22530.00,2,type=Cast Iron; displacement=16 cc
+MS-HYD-0815,Solenoid 24VDC Directional Control Valve CETOP 3,Hydraulics,each,7400.00,35,type=Solenoid 24VDC; size=CETOP 3
+MS-HYD-0882,Steel Quick Release Coupler 1/4 in,Hydraulics,each,650.00,80,type=Steel; size=1/4 in
+MS-HYD-0895,Glycerine Filled Pressure Gauge 0-400 bar,Hydraulics,each,1595.00,54,type=Glycerine Filled; range=0-400 bar; dial=63 mm
+MS-HYD-0977,Glycerine Filled Pressure Gauge 0-250 bar,Hydraulics,each,1100.00,61,type=Glycerine Filled; range=0-250 bar; dial=63 mm
+MS-HYD-0991,2SN Hydraulic Hose 1/2 in,Hydraulics,metre,800.00,59,type=2SN; bore=1/2 in; pressure=400 bar
+MS-PMP-0295,Cast Iron Centrifugal Pump 3 HP,Pumps,each,36890.00,6,material=Cast Iron; power=3 HP; phase=3
+MS-PMP-0325,Cast Iron Centrifugal Pump 1 HP,Pumps,each,14500.00,6,material=Cast Iron; power=1 HP; phase=3
+MS-PMP-0336,Polypropylene Diaphragm Pump AODD 1/2 in,Pumps,each,60800.00,5,material=Polypropylene; port=1/2 in
+MS-PMP-0357,Polypropylene Diaphragm Pump AODD 1 in,Pumps,each,88160.00,6,material=Polypropylene; port=1 in
+MS-PMP-0394,Cast Iron Submersible Dewatering Pump 1 HP,Pumps,each,21000.00,8,material=Cast Iron; power=1 HP
+MS-PMP-0461,SS304 Centrifugal Pump 2 HP,Pumps,each,41820.00,0,material=SS304; power=2 HP; phase=3
+MS-PMP-0722,SS304 Centrifugal Pump 1 HP,Pumps,each,23200.00,4,material=SS304; power=1 HP; phase=3
+MS-PMP-0736,SS304 Centrifugal Pump 5 HP,Pumps,each,91120.00,7,material=SS304; power=5 HP; phase=3
+MS-PMP-0752,Cast Iron Centrifugal Pump 5 HP,Pumps,each,56950.00,6,material=Cast Iron; power=5 HP; phase=3
+MS-PMP-0776,Cast Iron Submersible Dewatering Pump 2 HP,Pumps,each,37855.00,7,material=Cast Iron; power=2 HP
+MS-PMP-0795,Aluminium Diaphragm Pump AODD 1/2 in,Pumps,each,38000.00,0,material=Aluminium; port=1/2 in
+MS-PMP-0839,Aluminium Diaphragm Pump AODD 1-1/2 in,Pumps,each,72200.00,8,material=Aluminium; port=1-1/2 in
+MS-PMP-0874,Electric Drum Transfer Pump 210 L drum,Pumps,each,5120.00,118,type=Electric; fit=210 L drum
+MS-PMP-0886,Aluminium Diaphragm Pump AODD 1 in,Pumps,each,55100.00,6,material=Aluminium; port=1 in
+MS-PMP-0895,Cast Iron Centrifugal Pump 2 HP,Pumps,each,26135.00,4,material=Cast Iron; power=2 HP; phase=3
+MS-PMP-0919,Polypropylene Diaphragm Pump AODD 1-1/2 in,Pumps,each,115520.00,6,material=Polypropylene; port=1-1/2 in
+MS-PMP-0922,Hand Operated Drum Transfer Pump 210 L drum,Pumps,each,3200.00,40,type=Hand Operated; fit=210 L drum
+MS-PMP-0953,SS304 Centrifugal Pump 3 HP,Pumps,each,59025.00,5,material=SS304; power=3 HP; phase=3
+MS-CHM-0133,Medium Threadlocker 250 ml,Chemicals & Lubricants,bottle,2670.00,0,strength=Medium; pack=250 ml
+MS-CHM-0202,99% Isopropyl Alcohol 1 L,Chemicals & Lubricants,can,420.00,35,purity=99%; pack=1 L; hazmat=UN1219 Class 3 flammable liquid
+MS-CHM-0323,Electrical Contact Cleaner 400 ml aerosol,Chemicals & Lubricants,each,380.00,47,type=Electrical; pack=400 ml aerosol; hazmat=UN1950 Class 2.1 flammable aerosol
+MS-CHM-0342,Copper Anti-Seize Compound 1 kg,Chemicals & Lubricants,tin,1710.00,33,type=Copper; pack=1 kg
+MS-CHM-0387,Two-part Epoxy Adhesive 50 ml,Chemicals & Lubricants,each,320.00,12,type=Two-part; pack=50 ml
+MS-CHM-0472,Soluble Cutting Oil 210 L,Chemicals & Lubricants,container,26375.00,0,type=Soluble; pack=210 L
+MS-CHM-0480,Yellow Spray Paint 400 ml aerosol,Chemicals & Lubricants,each,415.00,0,colour=Yellow; pack=400 ml aerosol; hazmat=UN1950 Class 2.1 flammable aerosol
+MS-CHM-0518,99% Isopropyl Alcohol 5 L,Chemicals & Lubricants,can,1650.00,34,purity=99%; pack=5 L; hazmat=UN1219 Class 3 flammable liquid
+MS-CHM-0525,Grey Spray Paint 400 ml aerosol,Chemicals & Lubricants,each,340.00,79,colour=Grey; pack=400 ml aerosol; hazmat=UN1950 Class 2.1 flammable aerosol
+MS-CHM-0555,Two-part Epoxy Adhesive 400 ml,Chemicals & Lubricants,each,1875.00,177,type=Two-part; pack=400 ml
+MS-CHM-0556,ISO VG 46 Hydraulic Oil 210 L,Chemicals & Lubricants,container,28040.00,4,grade=ISO VG 46; pack=210 L
+MS-CHM-0602,Copper Anti-Seize Compound 500 g,Chemicals & Lubricants,tin,950.00,248,type=Copper; pack=500 g
+MS-CHM-0731,Solvent-based Industrial Degreaser 20 L,Chemicals & Lubricants,can,4710.00,62,type=Solvent-based; pack=20 L; hazmat=UN1993 Class 3 flammable liquid
+MS-CHM-0771,Solvent-based Industrial Degreaser 5 L,Chemicals & Lubricants,can,1450.00,55,type=Solvent-based; pack=5 L; hazmat=UN1993 Class 3 flammable liquid
+MS-CHM-0803,Red Spray Paint 400 ml aerosol,Chemicals & Lubricants,each,260.00,0,colour=Red; pack=400 ml aerosol; hazmat=UN1950 Class 2.1 flammable aerosol
+MS-CHM-0807,Soluble Cutting Oil 20 L,Chemicals & Lubricants,container,3575.00,81,type=Soluble; pack=20 L
+MS-CHM-0954,ISO VG 46 Hydraulic Oil 20 L,Chemicals & Lubricants,container,3800.00,0,grade=ISO VG 46; pack=20 L
+MS-CHM-0976,Soluble Cutting Oil 5 L,Chemicals & Lubricants,container,1100.00,54,type=Soluble; pack=5 L

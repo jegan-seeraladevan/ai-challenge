@@ -1,0 +1,23 @@
+From: Rohit Kulkarni <rohit.kulkarni@kaveri-agro-processing.example>
+To: orders@meridiansupply.example
+Date: 2026-11-29
+Subject: Return request – Order MS-10160 – wrong size ordered (MS-PPE-0808)
+
+Hello Team,
+
+We placed order MS-10160 recently and I need to return the items because we ordered the wrong size. The mistake was on our side, not yours.
+
+Item details:
+- SKU MS-PPE-0808 (Clear Safety Goggles EN166), quantity 685 each
+
+All 685 pieces are unopened and still in the original packaging. Nothing has been issued to our floor staff.
+
+Please let me know the procedure for returning them and confirm that we can get a refund to our original payment method or a credit note against the invoice. If there are any restocking charges or a return window I should know about, kindly share that also so I can get internal approval.
+
+I will also need a return authorisation number or RMA, and the pickup arrangement. Our stores team at Mysuru can have the cartons ready for collection once you confirm. If you need photos of the packaging, I can send them.
+
+Kindly reply at the earliest as we want to close this out before month end.
+
+Regards,
+Rohit Kulkarni
+Kaveri Agro Processing, Mysuru

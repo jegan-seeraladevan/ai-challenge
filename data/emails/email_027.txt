@@ -1,0 +1,22 @@
+From: Rohit Pillai <rohit.pillai@narmada-cement-works.example>
+To: orders@meridiansupply.example
+Date: 2026-12-01
+Subject: Wrong size received on MS-10421 - return and replacement request
+
+Hello Team,
+
+We received our delivery against order MS-10421 on site, but the Brass Equal Tee we got is 1 in, which is not what we needed. We require the 1/2 in size.
+
+Details:
+- Received (wrong): SKU MS-FIT-0840, Brass Equal Tee 1 in, 360 each
+- Required: SKU MS-FIT-0215, Brass Equal Tee 1/2 in, 360 each
+
+All 360 pieces of the 1 in tees are unopened and still in the original packing. Kindly arrange pickup and share the return/RMA process, along with any documents you need from our side.
+
+Please also treat this as a fresh order for 360 each of MS-FIT-0215, same quantity as before. Let us know the earliest dispatch date and whether the 1/2 in size is in stock, since our plumbing team is waiting on this material.
+
+Also please confirm how the credit for the returned items will be adjusted against the new order, so we can inform our accounts department.
+
+Thanks and regards,
+Rohit Pillai
+Narmada Cement Works, Vadodara

@@ -1,0 +1,27 @@
+From: Deepa Patel <deepa.patel@arjun-agro-equipment.example>
+To: orders@meridiansupply.example
+Date: 2026-11-27
+Subject: Order request - IPA 5 L and Contact Cleaner - Express/air dispatch needed
+
+Hello Team,
+
+Please process the following order for Arjun Agro Equipment, Indore:
+
+1. SKU MS-CHM-0518 (99% Isopropyl Alcohol, 5 L can) - 10 cans
+2. SKU MS-CHM-0323 (Electrical Contact Cleaner, 400 ml aerosol) - 20 nos
+
+We need the material at our Indore site by 2 December 2026, so please send it by Express/air courier. Normal surface transport will be too slow for us.
+
+I know both items are flammable and may have restrictions for air shipment. If there is any problem, please tell me today which option is fastest. If needed, we can accept a split shipment, with whatever can go by air sent first.
+
+Please confirm the following by reply:
+- stock availability for both items
+- total amount including freight and GST
+- expected delivery date
+- courier tracking details once dispatched
+
+I will arrange the PO and payment as per your instructions as soon as I get your confirmation.
+
+Thanks and regards,
+Deepa Patel
+Arjun Agro Equipment, Indore

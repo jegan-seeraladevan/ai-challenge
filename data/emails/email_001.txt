@@ -1,0 +1,22 @@
+From: Sneha Sharma <sneha.sharma@eastern-steel-structurals.example>
+To: orders@meridiansupply.example
+Date: 2026-11-27
+Subject: New Order Request – Needed by 10 Dec 2026
+
+Dear Meridian Supply team,
+
+We would like to place a new order for the following items:
+
+1. SKU MS-FIT-0262 (GI Equal Tee 2 in) – 20 each
+2. SKU MS-FIT-0757 (Brass Elbow 90deg 1/2 in) – 300 each
+3. SKU MS-FST-0904 (SS304 Flat Washer M8) – 20 boxes of 100
+
+We need all the material delivered by 10 December 2026, as it is required for work at our Jamshedpur site. Please confirm whether you can meet this date and let us know if any item is short on stock, so we can plan accordingly.
+
+Kindly send us the proforma invoice or order confirmation with the total amount, applicable GST, and the expected dispatch date. If you need a formal PO from our side, tell me and I will arrange it quickly.
+
+Thanks and regards,
+
+Sneha Sharma
+Eastern Steel Structurals
+Jamshedpur

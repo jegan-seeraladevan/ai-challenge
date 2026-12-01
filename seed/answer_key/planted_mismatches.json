@@ -1,0 +1,122 @@
+[
+  {
+    "order_id": "MS-10066",
+    "line_no": 1,
+    "sku": "MS-VLV-0766",
+    "qty": 1,
+    "type": "wrong_sku_price",
+    "explanation": "Charged the list price of a different SKU in the same category.",
+    "expected_unit_price": 5105.0,
+    "charged_unit_price": 940.0,
+    "expected_line_total": 5105.0,
+    "charged_line_total": 940.0
+  },
+  {
+    "order_id": "MS-10145",
+    "line_no": 2,
+    "sku": "MS-BRG-0899",
+    "qty": 183,
+    "type": "wrong_tier",
+    "explanation": "8% tier applied; quantity only qualifies for 5%.",
+    "expected_unit_price": 503.5,
+    "charged_unit_price": 487.6,
+    "expected_line_total": 92140.5,
+    "charged_line_total": 89230.8
+  },
+  {
+    "order_id": "MS-10158",
+    "line_no": 1,
+    "sku": "MS-CHM-0525",
+    "qty": 52,
+    "type": "line_total_error",
+    "explanation": "Unit price correct but line total bills ~10% more units than ordered.",
+    "expected_unit_price": 340.0,
+    "charged_unit_price": 340.0,
+    "expected_line_total": 17680.0,
+    "charged_line_total": 19380.0
+  },
+  {
+    "order_id": "MS-10170",
+    "line_no": 1,
+    "sku": "MS-PMP-0839",
+    "qty": 1,
+    "type": "decimal_error",
+    "explanation": "Unit price entered at one-tenth of the correct value.",
+    "expected_unit_price": 72200.0,
+    "charged_unit_price": 7220.0,
+    "expected_line_total": 72200.0,
+    "charged_line_total": 7220.0
+  },
+  {
+    "order_id": "MS-10190",
+    "line_no": 2,
+    "sku": "MS-FST-0534",
+    "qty": 515,
+    "type": "missing_bulk_discount",
+    "explanation": "Bulk discount not applied although quantity qualifies.",
+    "expected_unit_price": 132.0,
+    "charged_unit_price": 150.0,
+    "expected_line_total": 67980.0,
+    "charged_line_total": 77250.0
+  },
+  {
+    "order_id": "MS-10321",
+    "line_no": 1,
+    "sku": "MS-VLV-0991",
+    "qty": 2,
+    "type": "stale_price_high",
+    "explanation": "Charged an old list price 8% above the current catalog price.",
+    "expected_unit_price": 5220.0,
+    "charged_unit_price": 5637.6,
+    "expected_line_total": 10440.0,
+    "charged_line_total": 11275.2
+  },
+  {
+    "order_id": "MS-10351",
+    "line_no": 1,
+    "sku": "MS-PMP-0461",
+    "qty": 1,
+    "type": "price_rounded_up",
+    "explanation": "Unit price rounded up to the next ₹100.",
+    "expected_unit_price": 41820.0,
+    "charged_unit_price": 41900.0,
+    "expected_line_total": 41820.0,
+    "charged_line_total": 41900.0
+  },
+  {
+    "order_id": "MS-10412",
+    "line_no": 1,
+    "sku": "MS-PWR-0955",
+    "qty": 1,
+    "type": "digit_transposition",
+    "explanation": "First two digits of the unit price swapped.",
+    "expected_unit_price": 9500.0,
+    "charged_unit_price": 5900.0,
+    "expected_line_total": 9500.0,
+    "charged_line_total": 5900.0
+  },
+  {
+    "order_id": "MS-10436",
+    "line_no": 1,
+    "sku": "MS-PMP-0895",
+    "qty": 1,
+    "type": "unauthorised_discount",
+    "explanation": "10% discount with no qualifying bulk tier or quote.",
+    "expected_unit_price": 26135.0,
+    "charged_unit_price": 23521.5,
+    "expected_line_total": 26135.0,
+    "charged_line_total": 23521.5
+  },
+  {
+    "order_id": "MS-10450",
+    "line_no": 2,
+    "sku": "MS-ELC-0606",
+    "qty": 65,
+    "type": "discount_below_threshold",
+    "explanation": "5% bulk discount applied below the 100-unit threshold.",
+    "expected_unit_price": 4320.0,
+    "charged_unit_price": 4104.0,
+    "expected_line_total": 280800.0,
+    "charged_line_total": 266760.0
+  }
+]

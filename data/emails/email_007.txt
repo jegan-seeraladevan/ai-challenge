@@ -1,0 +1,24 @@
+From: Anand Iyer <anand.iyer@orion-food-processing.example>
+To: orders@meridiansupply.example
+Date: 2026-11-28
+Subject: Purchase Order PO/2026/7396 – Ball Bearings and Taper Roller Bearings – Delivery by 14-Dec-2026
+
+Dear Sir/Madam,
+
+Please accept this email as our formal purchase order, PO/2026/7396, for the following items:
+
+1. SKU MS-BRG-0783 – Stainless Steel Deep Groove Ball Bearing 6205 – Quantity: 150 each
+2. SKU MS-BRG-0416 – Chrome Steel Taper Roller Bearing 30206 – Quantity: 30 each
+
+Required delivery date: 14 December 2026 (latest).
+
+Delivery address: Orion Food Processing, Nashik – Gate 3 Stores. Receiving hours are 9:00 am to 5:00 pm; kindly ensure the consignment arrives within this window.
+
+Please acknowledge receipt of this PO and confirm the delivery schedule at your earliest. If there is any constraint in meeting the required date or fulfilling the quantities in full, do inform us in advance so that we can plan accordingly. Kindly quote the PO number on all invoices, delivery challans and correspondence.
+
+Thanking you,
+
+Regards,
+Anand Iyer
+Procurement
+Orion Food Processing, Nashik

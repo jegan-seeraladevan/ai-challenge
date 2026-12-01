@@ -1,0 +1,649 @@
+[
+  {
+    "file": "email_001.txt",
+    "customer_id": "C016",
+    "customer": "Eastern Steel Structurals",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": "2026-12-10",
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-FIT-0262",
+        "described_in_words": false,
+        "qty": 20,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-FIT-0757",
+        "described_in_words": false,
+        "qty": 300,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-FST-0904",
+        "described_in_words": false,
+        "qty": 20,
+        "unit": "box of 100"
+      }
+    ]
+  },
+  {
+    "file": "email_002.txt",
+    "customer_id": "C001",
+    "customer": "Apex Industries Pvt Ltd",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": "2026-12-04",
+    "urgency": "high",
+    "line_items": [
+      {
+        "sku": "MS-VLV-0200",
+        "described_in_words": true,
+        "qty": 24,
+        "unit": "each"
+      }
+    ]
+  },
+  {
+    "file": "email_003.txt",
+    "customer_id": "C021",
+    "customer": "Nilgiri Tea Estates",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-TOL-0195",
+        "described_in_words": true,
+        "qty": 24,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-TOL-0628",
+        "described_in_words": true,
+        "qty": 12,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-PPE-0669",
+        "described_in_words": false,
+        "qty": 50,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-ELC-0396",
+        "described_in_words": false,
+        "qty": 100,
+        "unit": "coil (100 m)"
+      }
+    ]
+  },
+  {
+    "file": "email_004.txt",
+    "customer_id": "C028",
+    "customer": "Arjun Agro Equipment",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": "2026-12-02",
+    "urgency": "high",
+    "line_items": [
+      {
+        "sku": "MS-CHM-0518",
+        "described_in_words": false,
+        "qty": 10,
+        "unit": "can"
+      },
+      {
+        "sku": "MS-CHM-0323",
+        "described_in_words": false,
+        "qty": 20,
+        "unit": "each"
+      }
+    ]
+  },
+  {
+    "file": "email_005.txt",
+    "customer_id": "C026",
+    "customer": "Godavari Sugar Mills",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-FST-0372",
+        "described_in_words": false,
+        "qty": 600,
+        "unit": "box of 100"
+      }
+    ]
+  },
+  {
+    "file": "email_006.txt",
+    "customer_id": "C034",
+    "customer": "Hosur Precision Castings",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-TOL-0304",
+        "described_in_words": false,
+        "qty": 5,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-HYD-0441",
+        "described_in_words": false,
+        "qty": 2,
+        "unit": "each"
+      }
+    ]
+  },
+  {
+    "file": "email_007.txt",
+    "customer_id": "C012",
+    "customer": "Orion Food Processing",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": "2026-12-14",
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-BRG-0783",
+        "described_in_words": false,
+        "qty": 150,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-BRG-0416",
+        "described_in_words": false,
+        "qty": 30,
+        "unit": "each"
+      }
+    ],
+    "po_number": "PO/2026/7396"
+  },
+  {
+    "file": "email_008.txt",
+    "customer_id": "C001",
+    "customer": "Apex Industries Pvt Ltd",
+    "kind": "order",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [
+      "MS-10384"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-PPE-0603",
+        "described_in_words": false,
+        "qty": 40,
+        "unit": "box of 100"
+      }
+    ],
+    "reorder_of": "MS-10384"
+  },
+  {
+    "file": "email_009.txt",
+    "customer_id": "C001",
+    "customer": "Apex Industries Pvt Ltd",
+    "kind": "status",
+    "intents": [
+      "status"
+    ],
+    "order_refs": [
+      "MS-10249"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_010.txt",
+    "customer_id": "C034",
+    "customer": "Hosur Precision Castings",
+    "kind": "status",
+    "intents": [
+      "status"
+    ],
+    "order_refs": [
+      "MS-10445"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_011.txt",
+    "customer_id": "C017",
+    "customer": "Malabar Rubber Products",
+    "kind": "status",
+    "intents": [
+      "status"
+    ],
+    "order_refs": [
+      "MS-10407"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_012.txt",
+    "customer_id": "C020",
+    "customer": "Sahyadri Dairy Cooperative",
+    "kind": "status",
+    "intents": [
+      "status"
+    ],
+    "order_refs": [
+      "MS-10479"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_013.txt",
+    "customer_id": "C001",
+    "customer": "Apex Industries Pvt Ltd",
+    "kind": "status",
+    "intents": [
+      "status"
+    ],
+    "order_refs": [
+      "MS-10090"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [],
+    "note": "no order number given; resolvable by customer + pump line"
+  },
+  {
+    "file": "email_014.txt",
+    "customer_id": "C016",
+    "customer": "Eastern Steel Structurals",
+    "kind": "status",
+    "intents": [
+      "status"
+    ],
+    "order_refs": [
+      "MS-10010",
+      "MS-10131"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_015.txt",
+    "customer_id": "C014",
+    "customer": "Ganga Paper Mills",
+    "kind": "status",
+    "intents": [
+      "status"
+    ],
+    "order_refs": [
+      "MS-10380"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_016.txt",
+    "customer_id": "C006",
+    "customer": "Narmada Cement Works",
+    "kind": "complaint",
+    "intents": [
+      "complaint"
+    ],
+    "order_refs": [
+      "MS-10158"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [],
+    "mismatch_type": "line_total_error"
+  },
+  {
+    "file": "email_017.txt",
+    "customer_id": "C033",
+    "customer": "Vardhman Packaging",
+    "kind": "complaint",
+    "intents": [
+      "complaint"
+    ],
+    "order_refs": [
+      "MS-10461"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_018.txt",
+    "customer_id": "C004",
+    "customer": "Kaveri Agro Processing",
+    "kind": "complaint",
+    "intents": [
+      "complaint"
+    ],
+    "order_refs": [
+      "MS-10243"
+    ],
+    "requested_date": null,
+    "urgency": "high",
+    "line_items": []
+  },
+  {
+    "file": "email_019.txt",
+    "customer_id": "C001",
+    "customer": "Apex Industries Pvt Ltd",
+    "kind": "complaint",
+    "intents": [
+      "complaint",
+      "status"
+    ],
+    "order_refs": [
+      "MS-10283",
+      "MS-10322"
+    ],
+    "requested_date": null,
+    "urgency": "high",
+    "line_items": []
+  },
+  {
+    "file": "email_020.txt",
+    "customer_id": "C035",
+    "customer": "Greenfield Solar EPC",
+    "kind": "complaint",
+    "intents": [
+      "complaint"
+    ],
+    "order_refs": [
+      "MS-10024"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": []
+  },
+  {
+    "file": "email_021.txt",
+    "customer_id": "C018",
+    "customer": "Ashoka Builders & Infra",
+    "kind": "return",
+    "intents": [
+      "return"
+    ],
+    "order_refs": [
+      "MS-10399"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-VLV-0200",
+        "described_in_words": false,
+        "qty": 16,
+        "unit": "each"
+      }
+    ]
+  },
+  {
+    "file": "email_022.txt",
+    "customer_id": "C015",
+    "customer": "Precision Tooling Co",
+    "kind": "return",
+    "intents": [
+      "return"
+    ],
+    "order_refs": [
+      "MS-10350"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-VLV-0717",
+        "described_in_words": false,
+        "qty": 1,
+        "unit": "each"
+      }
+    ],
+    "note": "tests the contradictory returns policies"
+  },
+  {
+    "file": "email_023.txt",
+    "customer_id": "C006",
+    "customer": "Narmada Cement Works",
+    "kind": "return",
+    "intents": [
+      "return"
+    ],
+    "order_refs": [
+      "MS-10158"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-CHM-0525",
+        "described_in_words": true,
+        "qty": 52,
+        "unit": "each"
+      }
+    ],
+    "note": "opened hazardous goods are non-returnable"
+  },
+  {
+    "file": "email_024.txt",
+    "customer_id": "C004",
+    "customer": "Kaveri Agro Processing",
+    "kind": "return",
+    "intents": [
+      "return"
+    ],
+    "order_refs": [
+      "MS-10160"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-PPE-0808",
+        "described_in_words": false,
+        "qty": 685,
+        "unit": "each"
+      }
+    ]
+  },
+  {
+    "file": "email_025.txt",
+    "customer_id": "C016",
+    "customer": "Eastern Steel Structurals",
+    "kind": "return",
+    "intents": [
+      "return",
+      "complaint"
+    ],
+    "order_refs": [
+      "MS-10007"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-PWR-0119",
+        "described_in_words": true,
+        "qty": 1,
+        "unit": "each"
+      }
+    ],
+    "note": "really a warranty claim"
+  },
+  {
+    "file": "email_026.txt",
+    "customer_id": "C024",
+    "customer": "Saraswati Pharmaceuticals",
+    "kind": "messy",
+    "intents": [
+      "status",
+      "order"
+    ],
+    "order_refs": [
+      "MS-10454"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-FST-0778",
+        "described_in_words": false,
+        "qty": 200,
+        "unit": "box of 100"
+      },
+      {
+        "sku": "MS-FST-0500",
+        "described_in_words": true,
+        "qty": 30,
+        "unit": "box of 100"
+      }
+    ]
+  },
+  {
+    "file": "email_027.txt",
+    "customer_id": "C006",
+    "customer": "Narmada Cement Works",
+    "kind": "messy",
+    "intents": [
+      "return",
+      "order"
+    ],
+    "order_refs": [
+      "MS-10421"
+    ],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-FIT-0840",
+        "described_in_words": false,
+        "qty": 360,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-FIT-0215",
+        "described_in_words": false,
+        "qty": 360,
+        "unit": "each"
+      }
+    ],
+    "note": "first line item is the return, second is the new order"
+  },
+  {
+    "file": "email_028.txt",
+    "customer_id": "C033",
+    "customer": "Vardhman Packaging",
+    "kind": "messy",
+    "intents": [
+      "complaint",
+      "other"
+    ],
+    "order_refs": [
+      "MS-10230",
+      "MS-10499"
+    ],
+    "requested_date": null,
+    "urgency": "high",
+    "line_items": [],
+    "note": "cancellation request is intent 'other'"
+  },
+  {
+    "file": "email_029.txt",
+    "customer_id": "C020",
+    "customer": "Sahyadri Dairy Cooperative",
+    "kind": "messy",
+    "intents": [
+      "order"
+    ],
+    "order_refs": [],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-FST-0500",
+        "described_in_words": true,
+        "qty": 6,
+        "unit": "box of 100"
+      },
+      {
+        "sku": "MS-FIT-0757",
+        "described_in_words": true,
+        "qty": 12,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-FIT-0209",
+        "described_in_words": true,
+        "qty": 20,
+        "unit": "each"
+      }
+    ]
+  },
+  {
+    "file": "email_030.txt",
+    "customer_id": "C002",
+    "customer": "Bharat Fabrication Works",
+    "kind": "messy",
+    "intents": [
+      "other"
+    ],
+    "order_refs": [],
+    "requested_date": null,
+    "urgency": "normal",
+    "line_items": [
+      {
+        "sku": "MS-FIT-0840",
+        "described_in_words": false,
+        "qty": 400,
+        "unit": "each"
+      },
+      {
+        "sku": "MS-FIT-0215",
+        "described_in_words": false,
+        "qty": 300,
+        "unit": "each"
+      }
+    ],
+    "note": "quote request + credit question"
+  }
+]

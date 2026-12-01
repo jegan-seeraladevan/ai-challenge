@@ -1,0 +1,23 @@
+From: Gaurav Chatterjee <gaurav.chatterjee@bharat-fabrication-works.example>
+To: orders@meridiansupply.example
+Date: 2026-11-30
+Subject: Quotation request – Brass Equal Tees (MS-FIT-0840, MS-FIT-0215)
+
+Dear Meridian team,
+
+We would like a written price quotation for the following items. This is not an order yet, we need the quote for internal approval first.
+
+1. SKU MS-FIT-0840 (Brass Equal Tee 1 in) – 400 each
+2. SKU MS-FIT-0215 (Brass Equal Tee 1/2 in) – 300 each
+
+Please mention unit price, GST, delivery charges to Rajkot, expected lead time and validity of the quote.
+
+Also, kindly confirm which bulk discount slab applies for these quantities. If the discount depends on combined quantity or on each SKU separately, please clarify that in the quote.
+
+Separately, we would like to request an increase in our credit limit. We have been buying regularly and would like more room as our requirement is growing. Please let us know what documents or formalities are needed from our side and who we should coordinate with.
+
+Please send the quote by email at your earliest convenience.
+
+Thanks and regards,
+Gaurav Chatterjee
+Bharat Fabrication Works, Rajkot
