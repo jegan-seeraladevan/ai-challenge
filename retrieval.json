@@ -1,0 +1,9 @@
+{
+  "chunking": "structured",
+  "catalog": true,
+  "hybrid": true,
+  "rerank": true,
+  "rewrite": true,
+  "recency": true,
+  "candidates": 20
+}

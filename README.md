@@ -251,11 +251,127 @@ Design notes:
 - `ingest` needs no model settings or credentials, because embeddings are local. The Challenge 1 and 2 tests
   run with `--no-rag`, so they still test those behaviours exactly.
 
+## Challenge 5: Advanced RAG, measured
+
+```powershell
+desk ablation --save    # add one technique at a time on the golden set, keep what helps, save retrieval.json
+desk ingest             # build the index for the saved pipeline
+desk eval-retrieval     # recall@5 and MRR of the saved pipeline (--details lists every question)
+desk eval-answers       # answer the 40 questions, judge faithfulness, print 5 for a manual spot check
+```
+
+`desk ask` and `desk chat` use the pipeline saved in [`retrieval.json`](retrieval.json).
+
+### Measurement first
+
+- **Golden set:** [`data/golden/retrieval_40.json`](data/golden/retrieval_40.json) has 40 questions: 22 policy,
+  8 table, 3 exact SKU, 1 contradiction, 4 vague follow-ups with chat history, 2 paraphrased. Each maps to the
+  chunk(s) that should be retrieved, written as *source file + text the chunk must contain*. Chunk IDs change
+  when the chunking changes; the required text doesn't, so one golden set scores every variant fairly.
+- **Retrieval metrics:** recall@5 (share of expected chunks found in the top 5) and MRR (1 / rank of the first
+  relevant chunk).
+- **Answer faithfulness:** Sonnet 5.5 answers; **GPT-6.2-Sol on Azure judges**, a different model, so the
+  answerer does not grade itself. The judge checks every claim against the excerpts the answer was given, then
+  5 random answers are printed for a manual spot check.
+
+### Ablation table
+
+Each step is added on top of the steps kept so far and kept only if it improves recall@5 (MRR breaks ties).
+Steps that were dropped are re-tried at the end on top of the final pipeline, because techniques interact.
+Full table with recall by question type: [`docs/ch05/ablation.md`](docs/ch05/ablation.md).
+
+| Step | recall@5 | MRR | Kept? |
+|---|---|---|---|
+| baseline (Ch 4: fixed chunks, dense only) | 0.825 | 0.730 | yes |
+| + structure-aware chunks | 0.875 | 0.763 | yes |
+| + catalog indexed | 0.900 | 0.747 | yes |
+| + hybrid BM25 + dense (RRF) | 0.875 | 0.817 | no |
+| + rerank 20 -> 5 (cross-encoder) | 0.925 | 0.812 | yes |
+| + query rewriting | 0.975 | 0.844 | yes |
+| + recency (latest effective date) | 0.975 | 0.860 | yes |
+| + hybrid BM25 + dense (RRF), re-tried on the final pipeline | **1.000** | 0.854 | yes |
+
+What each step fixed (recall@5 by type, from the full table):
+
+- **Structure-aware chunks:** paraphrased questions 0.50 -> 1.00, follow-ups 0.50 -> 0.75.
+- **Catalog:** SKU questions 0.00 -> 0.67. Dense search alone still mixes up SKUs that look alike.
+- **Hybrid on its own lowered recall** (0.900 -> 0.875): RRF pushed some good dense matches out of the top 5.
+  **On top of the reranker it took SKU questions to 1.00**, because BM25 finds the exact SKU and the
+  cross-encoder sorts the extra candidates. A strict one-pass greedy ablation would have missed this, hence
+  the second pass.
+- **Query rewriting:** follow-ups 0.50 -> 1.00 ("what about for bulk?" becomes a standalone query about
+  shipping charges for bulk orders).
+- **Recency:** recall unchanged, MRR 0.844 -> 0.860; the newer returns policy ranks first.
+
+MRR can move by about 0.01-0.02 between runs because query rewriting is an LLM call.
+
+### Pipeline (saved in `retrieval.json`)
+
+| Technique | Implementation ([`desk/retrieval.py`](desk/retrieval.py)) |
+|---|---|
+| Structure-aware chunking | Split on `##` headings; paragraphs and tables are never cut; each chunk starts with `Title > Section (effective YYYY-MM-DD)` |
+| Catalog | `catalog.csv`, one chunk per product, ID `catalog.csv#<SKU>` |
+| Hybrid search | BM25 (`rank-bm25`; SKUs stay one token, stop words dropped) + dense, merged with reciprocal rank fusion (k=60) |
+| Reranking | 20 candidates rescored by a local cross-encoder (`ms-marco-MiniLM-L-12-v2`, ONNX via `fastembed`), keep 5 |
+| Query rewriting | With chat history, Sonnet rewrites the latest message into a standalone query |
+| Recency | Documents on the same topic (`returns.md`, `returns-update-2026.md`): the newest goes first, is pulled in if missed, and older ones are marked `superseded by ...` in the excerpt label; the answer prompt says to follow the newest and say so |
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| Golden set of 40 questions mapped to chunks; recall@5, MRR | [`data/golden/retrieval_40.json`](data/golden/retrieval_40.json), [`desk/rag_eval.py`](desk/rag_eval.py) `score_retrieval` | `test_recall_and_mrr`, `test_eval_retrieval_command` |
+| Answer faithfulness, LLM-judged, with a manual spot check | `run_answer_eval`, `AzureJudge`; `desk eval-answers` prints a random sample | `test_answer_eval_scores_faithfulness_and_picks_a_spot_check_sample`, `test_judge_sees_the_chat_history_of_a_follow_up`, `test_judge_reply_is_parsed_even_with_code_fences` |
+| Structure-aware chunking with a context header | `structured_chunks` | `test_structured_chunks_follow_headings_with_a_context_header`, `test_long_sections_split_between_paragraphs_never_inside_a_table` |
+| Hybrid search BM25 + dense with RRF | `Pipeline.search`, `rrf`, `keyword_tokens` | `test_rrf_rewards_documents_ranked_well_by_both_lists`, `test_hybrid_search_finds_an_exact_sku`, `test_tokenizer_keeps_skus_whole` |
+| Rerank: retrieve 20, rerank, keep 5 | `LocalReranker` | `test_rerank_rescores_candidates_and_keeps_k` |
+| Query rewriting | `make_rewriter` in [`desk/cli.py`](desk/cli.py), `REWRITE_SYSTEM_PROMPT` | `test_query_is_rewritten_only_when_there_is_history`, `test_ask_and_chat_get_a_query_rewriter_when_the_pipeline_uses_rewriting` |
+| Metadata: prefer the latest effective date | `Pipeline._prefer_latest`, conflict rule in the RAG prompts | `test_recency_puts_the_newer_document_first_and_marks_the_older`, `test_recency_pulls_in_a_newer_document_that_retrieval_missed`, `test_context_shows_effective_date_and_supersession` |
+| Ablation table after each step | `run_ablation`, `desk ablation` | `test_ablation_keeps_only_steps_that_improve_the_metric`, `test_ablation_second_pass_keeps_a_step_that_only_helps_in_combination`, `test_ablation_command_writes_table_and_saves_best_config` |
+| Done: recall@5 >= 0.85 | **1.000** | table above |
+| Done: exact SKU lookup works | SKU questions recall 1.00; `MS-VLV-0200` and `MS-PPE-0603` retrieved at rank 1 and answered from the catalog | golden q31-q33 |
+| Done: contradiction answered from the newer document, and the answer says so | "...25%... This comes from the newer returns policy, effective 2026-07-01. An older version (returns.md, effective 2024-04-01) differs: 20% with a 30-day window." | golden q34 |
+| Stretch: index the catalog | Done (needed for SKU lookup) | |
+
+### Faithfulness result
+
+| Run | Faithful (judge) | What changed |
+|---|---|---|
+| 1 | 33/40 = **0.82** | First run |
+| 2 | 35/40 = **0.88** | Conflict rule narrowed; judge given the chat history |
+
+**Run 1, manual review of the 7 flagged answers:**
+
+- **4 real problems.** q02 and q35 overstated the excerpts. q11 and q22 applied the rule "if excerpts disagree,
+  follow the latest effective date" to two *different* policies that only had different dates.
+- **2 arguable** (q05, q16): small overstatements read strictly.
+- **1 judge error** (q36): the answer correctly referred to the user's earlier question, but the judge had not
+  been given the chat history.
+
+**Fixes before run 2:**
+
+- The conflict rule now applies only to excerpts that retrieval has labelled `superseded by ...`, and states
+  that documents on different topics are not versions of each other.
+- The judge now sees the conversation for follow-ups.
+
+**Run 2, manual review of the 5 flagged answers:** all 5 are genuine small overstatements, so I agree with the
+judge on every one.
+
+- q03 says the update supersedes the old policy as a whole, and treats every non-resaleable item as non-returnable.
+- q11 and q38 add a time limit to the safety precautions ("until collected") that the policy does not state.
+- q24 says the Express replacement applies "only" within 48 hours, where the policy only says it is not guaranteed.
+- q35 says the excerpts don't settle whether Freight can be free, although a ₹2,500 minimum rules that out.
+
+The contradiction answer (q34) still follows the newer policy and says so: "This follows the Returns and
+Restocking Update, effective 2026-07-01, which supersedes the older Returns Policy... The older version
+differed: it set the fee at 20%."
+
 ## Project layout
 
 ```
 desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
-                 OrderRequest schema, extraction, evaluation, policy retrieval)
+                 OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline)
+retrieval.json   the retrieval pipeline chosen by the ablation (used by ask/chat)
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)
 seed/            seed generator and answer keys (answer keys are never given to Desk)

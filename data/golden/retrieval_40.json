@@ -1,0 +1,485 @@
+{
+  "about": "Golden set for Challenge 5: 40 questions, each mapped to the chunk(s) that should be retrieved. A retrieved chunk is relevant when it comes from `source` and contains the text `contains`, so the same set scores every chunking variant. Types: policy, table, sku, contradiction, follow-up (with chat history), paraphrase.",
+  "questions": [
+    {
+      "id": "q01",
+      "question": "How long do customers have to return opened items now?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "returns-update-2026.md",
+          "contains": "14 days"
+        }
+      ]
+    },
+    {
+      "id": "q02",
+      "question": "Do returns need an authorisation number before goods are sent back?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "returns.md",
+          "contains": "RMA"
+        }
+      ]
+    },
+    {
+      "id": "q03",
+      "question": "Which items cannot be returned at all?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "returns.md",
+          "contains": "cut to length"
+        }
+      ]
+    },
+    {
+      "id": "q04",
+      "question": "What is the warranty period on pumps?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "warranty.md",
+          "contains": "18 months"
+        }
+      ]
+    },
+    {
+      "id": "q05",
+      "question": "Are grinding discs covered by the warranty?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "warranty.md",
+          "contains": "grinding discs"
+        }
+      ]
+    },
+    {
+      "id": "q06",
+      "question": "How much does Express shipping cost?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "shipping.md",
+          "contains": "1,200"
+        }
+      ]
+    },
+    {
+      "id": "q07",
+      "question": "When is Freight shipping used?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "shipping.md",
+          "contains": "1,50,000"
+        }
+      ]
+    },
+    {
+      "id": "q08",
+      "question": "What is the order cut-off time for same-day processing?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "shipping.md",
+          "contains": "2:00 PM"
+        }
+      ]
+    },
+    {
+      "id": "q09",
+      "question": "Can solvent degreasers be sent by NorthStar Express?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "hazardous-goods.md",
+          "contains": "NorthStar Express"
+        }
+      ]
+    },
+    {
+      "id": "q10",
+      "question": "What is the per-shipment limit for flammable aerosols?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "hazardous-goods.md",
+          "contains": "500 units"
+        }
+      ]
+    },
+    {
+      "id": "q11",
+      "question": "How soon must a leaking hazardous package be reported?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "hazardous-goods.md",
+          "contains": "24 hours"
+        }
+      ]
+    },
+    {
+      "id": "q12",
+      "question": "What discount applies to 600 units of one SKU?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "bulk-pricing.md",
+          "contains": "12%"
+        }
+      ]
+    },
+    {
+      "id": "q13",
+      "question": "Can quantities of different SKUs be combined to reach a discount tier?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "bulk-pricing.md",
+          "contains": "combined"
+        }
+      ]
+    },
+    {
+      "id": "q14",
+      "question": "What is the credit limit for Gold accounts?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "credit-terms.md",
+          "contains": "20,00,000"
+        }
+      ]
+    },
+    {
+      "id": "q15",
+      "question": "What interest is charged on overdue invoices?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "credit-terms.md",
+          "contains": "1.5%"
+        }
+      ]
+    },
+    {
+      "id": "q16",
+      "question": "What payment terms do new customers get for their first orders?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "credit-terms.md",
+          "contains": "Prepaid"
+        }
+      ]
+    },
+    {
+      "id": "q17",
+      "question": "Who approves a refund above 50,000 rupees?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "refunds-and-approvals.md",
+          "contains": "Finance Director"
+        }
+      ]
+    },
+    {
+      "id": "q18",
+      "question": "Can a refund be paid to a third-party account?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "refunds-and-approvals.md",
+          "contains": "third-party"
+        }
+      ]
+    },
+    {
+      "id": "q19",
+      "question": "Can an order be cancelled after it has shipped?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "order-changes-and-cancellations.md",
+          "contains": "shipped"
+        }
+      ]
+    },
+    {
+      "id": "q20",
+      "question": "Is there a fee to cancel a Freight order after pickup is booked?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "order-changes-and-cancellations.md",
+          "contains": "1,500"
+        }
+      ]
+    },
+    {
+      "id": "q21",
+      "question": "What compensation does a customer get when an order is more than 5 days late?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "delivery-delays.md",
+          "contains": "5%"
+        }
+      ]
+    },
+    {
+      "id": "q22",
+      "question": "Can a customer cancel order lines that are more than 10 days late?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "delivery-delays.md",
+          "contains": "10 days"
+        }
+      ]
+    },
+    {
+      "id": "q23",
+      "question": "How quickly must damaged goods be reported?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "damaged-or-incorrect-shipments.md",
+          "contains": "48 hours"
+        }
+      ]
+    },
+    {
+      "id": "q24",
+      "question": "How are replacements for damaged goods shipped?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "damaged-or-incorrect-shipments.md",
+          "contains": "Express"
+        }
+      ]
+    },
+    {
+      "id": "q25",
+      "question": "How long is a written quote valid?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "quotes-and-price-errors.md",
+          "contains": "30 days"
+        }
+      ]
+    },
+    {
+      "id": "q26",
+      "question": "What happens when a customer was overcharged on an invoice?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "quotes-and-price-errors.md",
+          "contains": "credit note"
+        }
+      ]
+    },
+    {
+      "id": "q27",
+      "question": "How long does a customer have to raise a pricing dispute?",
+      "type": "policy",
+      "relevant": [
+        {
+          "source": "quotes-and-price-errors.md",
+          "contains": "60 days"
+        }
+      ]
+    },
+    {
+      "id": "q28",
+      "question": "What is the warranty period for bearings?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "warranty.md",
+          "contains": "6 months"
+        }
+      ]
+    },
+    {
+      "id": "q29",
+      "question": "What credit limit does a Silver account have?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "credit-terms.md",
+          "contains": "7,50,000"
+        }
+      ]
+    },
+    {
+      "id": "q30",
+      "question": "How many litres of Class 3 flammable liquids can go in one shipment?",
+      "type": "table",
+      "relevant": [
+        {
+          "source": "hazardous-goods.md",
+          "contains": "200 L"
+        }
+      ]
+    },
+    {
+      "id": "q31",
+      "question": "What is MS-VLV-0200?",
+      "type": "sku",
+      "relevant": [
+        {
+          "source": "catalog.csv",
+          "contains": "MS-VLV-0200"
+        }
+      ]
+    },
+    {
+      "id": "q32",
+      "question": "Is MS-CHM-0518 a hazardous product?",
+      "type": "sku",
+      "relevant": [
+        {
+          "source": "catalog.csv",
+          "contains": "MS-CHM-0518"
+        }
+      ]
+    },
+    {
+      "id": "q33",
+      "question": "What is the list price of MS-PPE-0603?",
+      "type": "sku",
+      "relevant": [
+        {
+          "source": "catalog.csv",
+          "contains": "MS-PPE-0603"
+        }
+      ]
+    },
+    {
+      "id": "q34",
+      "question": "What restocking fee do we charge when an opened item is returned?",
+      "type": "contradiction",
+      "relevant": [
+        {
+          "source": "returns-update-2026.md",
+          "contains": "25%"
+        }
+      ]
+    },
+    {
+      "id": "q35",
+      "question": "what about for bulk?",
+      "type": "follow-up",
+      "relevant": [
+        {
+          "source": "shipping.md",
+          "contains": "1,50,000"
+        }
+      ],
+      "history": [
+        {
+          "role": "user",
+          "content": "What is the standard shipping charge, and when is shipping free?"
+        },
+        {
+          "role": "assistant",
+          "content": "Standard shipping costs Rs 450, and Standard and Local shipping are free from a Rs 25,000 subtotal."
+        }
+      ]
+    },
+    {
+      "id": "q36",
+      "question": "and above 50,000?",
+      "type": "follow-up",
+      "relevant": [
+        {
+          "source": "refunds-and-approvals.md",
+          "contains": "Finance Director"
+        }
+      ],
+      "history": [
+        {
+          "role": "user",
+          "content": "Who must approve a refund of 20,000 rupees?"
+        },
+        {
+          "role": "assistant",
+          "content": "The Customer Operations Manager."
+        }
+      ]
+    },
+    {
+      "id": "q37",
+      "question": "what about valves?",
+      "type": "follow-up",
+      "relevant": [
+        {
+          "source": "warranty.md",
+          "contains": "24 months"
+        }
+      ],
+      "history": [
+        {
+          "role": "user",
+          "content": "How long is the warranty on pumps?"
+        },
+        {
+          "role": "assistant",
+          "content": "Pumps have an 18-month warranty from the delivery date."
+        }
+      ]
+    },
+    {
+      "id": "q38",
+      "question": "and for leaking hazardous packages?",
+      "type": "follow-up",
+      "relevant": [
+        {
+          "source": "hazardous-goods.md",
+          "contains": "24 hours"
+        }
+      ],
+      "history": [
+        {
+          "role": "user",
+          "content": "How fast must damaged goods be reported?"
+        },
+        {
+          "role": "assistant",
+          "content": "Within 48 hours of delivery, with photos."
+        }
+      ]
+    },
+    {
+      "id": "q39",
+      "question": "If a buyer pays an invoice late, what extra do we charge?",
+      "type": "paraphrase",
+      "relevant": [
+        {
+          "source": "credit-terms.md",
+          "contains": "1.5%"
+        }
+      ]
+    },
+    {
+      "id": "q40",
+      "question": "We sent a customer the wrong item. Who pays to collect it?",
+      "type": "paraphrase",
+      "relevant": [
+        {
+          "source": "damaged-or-incorrect-shipments.md",
+          "contains": "no cost"
+        }
+      ]
+    }
+  ]
+}

@@ -53,7 +53,7 @@ def rag_dir():
 
 
 def rag_top_k():
-    k = _number("DESK_RAG_TOP_K", 4, int)
+    k = _number("DESK_RAG_TOP_K", 5, int)
     if k < 1:
         raise ConfigError("DESK_RAG_TOP_K must be at least 1")
     return k

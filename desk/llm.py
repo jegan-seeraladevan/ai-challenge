@@ -90,6 +90,29 @@ class BedrockLLM:
                       latency_seconds=latency, attempts=attempts,
                       stop_reason=data.get("stop_reason") or "unknown")
 
+    # --- Challenge 5 ------------------------------------------------------------------------------
+    def complete(self, messages, *, system, on_retry=None, sleep=time.sleep):
+        """One non-streamed request with a full message list (used for answer evaluation)."""
+        payload = self._body(system, messages)
+
+        def one_attempt():
+            if self.fault:
+                self.fault.maybe_fail()
+            start = time.perf_counter()
+            response = self.client.invoke_model(modelId=self.settings.model, contentType="application/json",
+                                                accept="application/json", body=payload)
+            return json.loads(response["body"].read()), time.perf_counter() - start
+
+        (data, latency), attempts = call_with_retry(one_attempt, max_attempts=MAX_ATTEMPTS,
+                                                    sleep=sleep, on_retry=on_retry)
+        text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+        usage = data.get("usage", {})
+        return Answer(text=text.strip(), model=self.settings.model,
+                      input_tokens=int(usage.get("input_tokens", 0)),
+                      output_tokens=int(usage.get("output_tokens", 0)),
+                      latency_seconds=latency, attempts=attempts,
+                      stop_reason=data.get("stop_reason") or "unknown")
+
     # --- Challenge 3 ------------------------------------------------------------------------------
     def structured(self, messages, *, system, schema, on_retry=None, sleep=time.sleep):
         """One request in structured-output mode: the reply is constrained to `schema` (a JSON schema)."""

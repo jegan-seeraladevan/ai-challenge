@@ -2712,3 +2712,54 @@ rank 1  How long does a customer have to raise a pricing dispute?
 ````
 
 </details>
+
+## Challenge 5: Advanced RAG, measured
+
+### Break it 1
+
+**Q:** Where is order MS10422 right now?
+
+**A:**
+
+> not in the documents
+> Sources: none (not in the documents)
+
+### Break it 2
+
+**Q:** What is a 12% bulk discount on 340 units at ₹1,875 each?
+
+**A:**
+
+> A 12% discount doesn't apply here. 12% is only for 500 or more units of one SKU on a single order line, and 340 units falls in the 250-499 tier, which gets 8% off the catalog list price [bulk-pricing.md#3].
+>
+> Assuming the 340 units are one SKU on one line and ₹1,875 is the current catalog list price:
+> - **Discount:** 8% of ₹1,875 = ₹150 off per unit [bulk-pricing.md#3]
+> - **Discounted unit price:** ₹1,725.00, rounded to 2 decimal places [bulk-pricing.md#3]
+> - **Line total:** 340 × ₹1,725.00 = ₹5,86,500 [bulk-pricing.md#3]
+>
+> For comparison, 12% would give ₹1,650.00 per unit and ₹5,61,000 in total, but this tier isn't available at 340 units. Quantities of different SKUs on the same order can't be combined to reach a higher tier [bulk-pricing.md#3].
+> Sources: bulk-pricing.md#3
+
+### Break it 3
+
+**Q:** Cancel that order.
+
+**A:**
+
+> I can't cancel the order from here, and the documents don't give the status of MS10422 (assuming that's the order you mean). Status decides what's possible:
+>
+> - **Pending or processing:** It can be cancelled free of charge [order-changes-and-cancellations.md#3].
+> - **Shipped:** It cannot be cancelled and is handled as a return under the returns policy [order-changes-and-cancellations.md#3].
+>
+> Two restrictions to check:
+> - **Cut-to-length cable:** A line can't be cancelled once the cable has been cut [order-changes-and-cancellations.md#3].
+> - **Freight orders:** Cancelling after the carrier pickup is booked incurs a ₹1,500 fee. No fee applies if the cancellation comes before the pickup is booked and the order is still pending or processing [order-changes-and-cancellations.md#3].
+>
+> Next steps:
+> 1. The request must be in writing, through the portal or to the account manager, and must state the order number and the change required [order-changes-and-cancellations.md#4].
+> 2. Customer Operations then checks the order status and the restrictions above [order-changes-and-cancellations.md#4].
+> 3. If the order is in processing, Customer Operations confirms with the Pune or Chennai warehouse before replying to the customer [order-changes-and-cancellations.md#4].
+> 4. If a fee applies, it must be stated and the customer's agreement obtained before proceeding [order-changes-and-cancellations.md#4].
+>
+> If the order has already shipped or the cable has been cut, an exception needs written approval from the Customer Operations manager. Account managers must not promise one before it's approved [order-changes-and-cancellations.md#5].
+> Sources: order-changes-and-cancellations.md#3, order-changes-and-cancellations.md#4, order-changes-and-cancellations.md#5

@@ -4,6 +4,9 @@
                           Challenge 4: answered from the policy documents with citations (--no-rag: plain call).
     desk chat             Challenge 2: interactive chat with memory, streaming, /reset /save /load (+ RAG, Ch 4).
     desk ingest           Challenge 4: chunk, embed and index data/policies (idempotent).
+    desk eval-retrieval   Challenge 5: recall@5 and MRR of the current retrieval pipeline on the golden set.
+    desk ablation         Challenge 5: add one retrieval technique at a time, keep what helps, print the table.
+    desk eval-answers     Challenge 5: answer the golden questions and judge faithfulness (+ spot check).
     desk extract          Challenge 3: structured OrderRequest from every email -> results.jsonl / needs_review.jsonl.
     desk eval-extract     Challenge 3: field-level accuracy against the hand labels, plus the SKU check.
 
@@ -25,8 +28,11 @@ from desk.extract import run_batch
 from desk.faults import FaultInjector
 from desk.llm import BedrockLLM
 from desk.prompts import (CHAT_RAG_SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT, NOT_IN_DOCUMENTS, RAG_SYSTEM_PROMPT,
-                          build_rag_message)
+                          REWRITE_SYSTEM_PROMPT, build_rag_message)
 from desk.rag import cited_ids, format_context
+from desk.rag_eval import (AzureJudge, by_type, format_ablation, load_golden, run_ablation, run_answer_eval,
+                           score_retrieval)
+from desk.retrieval import CONFIG_FILE, Pipeline, RetrievalConfig, load_config, save_config
 from desk.retry import DeskError, StreamInterrupted
 from desk.usage import estimate_cost, format_footer, format_turn_footer
 
@@ -131,6 +137,27 @@ def build_parser():
     ev.add_argument("--emails", default="data/emails", help="email folder for the SKU check (default: data/emails)")
     ev.add_argument("--details", action="store_true", help="also list every wrong field per email")
     ev.add_argument("--transcript", metavar="FILE", help="also append everything printed to FILE (UTF-8)")
+
+    golden = "data/golden/retrieval_40.json"
+    er = sub.add_parser("eval-retrieval", help="recall@5 and MRR of the current retrieval pipeline on the golden set")
+    er.add_argument("--golden", default=golden, help=f"golden set (default: {golden})")
+    er.add_argument("--config", default=CONFIG_FILE, help=f"pipeline settings (default: {CONFIG_FILE})")
+    er.add_argument("--details", action="store_true", help="list every question with its rank")
+    _add_common_options(er)
+
+    ab = sub.add_parser("ablation", help="add one retrieval technique at a time, keep what improves recall@5 / MRR")
+    ab.add_argument("--golden", default=golden, help=f"golden set (default: {golden})")
+    ab.add_argument("--save", action="store_true", help=f"save the best pipeline to {CONFIG_FILE} (used by ask/chat)")
+    ab.add_argument("--table", default="docs/ch05/ablation.md", help="where to write the ablation table (Markdown)")
+    _add_common_options(ab)
+
+    ea = sub.add_parser("eval-answers", help="answer the golden questions and judge faithfulness, then a spot check")
+    ea.add_argument("--golden", default=golden, help=f"golden set (default: {golden})")
+    ea.add_argument("--config", default=CONFIG_FILE, help=f"pipeline settings (default: {CONFIG_FILE})")
+    ea.add_argument("--out", default="results/answers.jsonl", help="where to write answers and verdicts")
+    ea.add_argument("--sample", type=int, default=5, help="answers to print for the manual spot check (default: 5)")
+    ea.add_argument("--limit", type=int, help="only the first N questions")
+    _add_common_options(ea)
     return parser
 
 
@@ -153,8 +180,32 @@ def describe_failure(exc):
 
 
 def _default_index():
-    from desk.rag import PolicyIndex
-    return PolicyIndex(rag_dir())
+    """The retrieval pipeline chosen by the ablation (retrieval.json), or the Challenge 4 baseline."""
+    return Pipeline(rag_dir(), load_config())
+
+
+def _default_pipeline(config, rewriter=None):
+    return Pipeline(rag_dir(), config, rewriter=rewriter)
+
+
+def _default_judge():
+    base, key = os.getenv("AZURE_OPENAI_BASE_URL"), os.getenv("AZURE_OPENAI_API_KEY")
+    if not base or not key:
+        raise ConfigError("the faithfulness judge needs AZURE_OPENAI_BASE_URL and AZURE_OPENAI_API_KEY in .env")
+    return AzureJudge(base, key, os.getenv("AZURE_OPENAI_DEPLOYMENT") or "gpt-6.2-sol")
+
+
+def make_rewriter(llm, sleep=time.sleep):
+    """Follow-up + chat history -> one standalone search query (Challenge 5 query rewriting)."""
+    def rewrite(query, history):
+        convo = "\n".join(f"{m['role'].capitalize()}: {m['content']}" for m in history[-6:])
+        prompt = f"Conversation so far:\n{convo}\n\nLatest message: {query}"
+        try:
+            text = llm.complete([{"role": "user", "content": prompt}], system=REWRITE_SYSTEM_PROMPT, sleep=sleep).text
+        except DeskError:
+            return query  # retrieval still works with the raw message
+        return text.strip().strip('"') or query
+    return rewrite
 
 
 class Retrieval:
@@ -163,17 +214,20 @@ class Retrieval:
     def __init__(self, index, k, debug):
         self.index, self.k, self.debug = index, k, debug
 
-    def retrieve(self, query, console):
-        hits = self.index.search(query, self.k)
+    def retrieve(self, query, console, history=None):
+        hits = self.index.search(query, self.k, history=history)
         if self.debug:
-            console.err(f"[retrieved {len(hits)} excerpt(s) for: {query[:80]!r}]")
+            searched = getattr(self.index, "last_query", None) or query
+            if searched != query:
+                console.err(f"[query rewritten: {searched!r}]")
+            console.err(f"[retrieved {len(hits)} excerpt(s) for: {searched[:80]!r}]")
             for rank, h in enumerate(hits, 1):
                 preview = " ".join(h.text.split())[:150]
                 console.err(f"  {rank}. {h.id:<40} score {h.score:.3f}  {preview}")
         return hits
 
 
-def _open_retrieval(args, index_factory, console):
+def _open_retrieval(args, index_factory, console, llm=None, sleep=time.sleep):
     """Retrieval for ask/chat, or None with --no-rag. Raises ConfigError if the index is missing or empty."""
     if args.no_rag:
         return None
@@ -186,6 +240,8 @@ def _open_retrieval(args, index_factory, console):
         raise ConfigError(f"the vector index needs chromadb ({exc}); run: pip install -e .") from None
     if index.count() == 0:
         raise ConfigError("the policy index is empty. Run `desk ingest` first, or use --no-rag.")
+    if getattr(index, "config", None) and index.config.rewrite and llm is not None and index.rewriter is None:
+        index.rewriter = make_rewriter(llm, sleep)
     return Retrieval(index, k, args.debug)
 
 
@@ -201,7 +257,8 @@ def _print_sources(text, hits, console):
             console.err(f"[warning: {c} is cited but was not among the retrieved excerpts]")
 
 
-def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, index_factory=_default_index):
+def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, index_factory=_default_index,
+         pipeline_factory=_default_pipeline, judge_factory=_default_judge):
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # answers may contain ₹ etc.
@@ -221,7 +278,8 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         settings = load_settings(args.model, args.max_tokens, getattr(args, "history_limit", None))
         fault = FaultInjector.parse(args.simulate or os.getenv("DESK_SIMULATE"))
         llm = llm_factory(settings, fault=fault)
-        retrieval = _open_retrieval(args, index_factory, console) if args.command in ("ask", "chat") else None
+        retrieval = _open_retrieval(args, index_factory, console, llm, sleep) if args.command in ("ask", "chat") else None
+        judge = judge_factory() if args.command == "eval-answers" else None
     except (ConfigError, ValueError) as exc:
         console.err(f"Configuration error: {exc}")
         return 2
@@ -235,7 +293,73 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         return run_ask(args, llm, settings, console, on_retry, sleep, retrieval)
     if args.command == "extract":
         return run_extract(args, llm, settings, console, on_retry, sleep)
+    if args.command in ("eval-retrieval", "ablation", "eval-answers"):
+        return run_rag_eval(args, llm, console, sleep, pipeline_factory, judge)
     return run_chat(args, llm, settings, console, on_retry, sleep, input_fn, retrieval)
+
+
+# --- Challenge 5 ----------------------------------------------------------------------------------
+def run_rag_eval(args, llm, console, sleep, pipeline_factory, judge):
+    try:
+        golden = load_golden(args.golden)
+    except (OSError, ValueError, KeyError) as exc:
+        console.err(f"Error: could not read the golden set {args.golden}: {exc}")
+        return 2
+    rewriter = make_rewriter(llm, sleep)
+    k = 5
+
+    if args.command == "ablation":
+        console.out(f"Ablation on {len(golden)} golden questions (k={k}); each step is kept only if it improves "
+                    f"recall@{k} (MRR breaks ties):")
+        rows, best_config, best = run_ablation(lambda cfg: pipeline_factory(cfg, rewriter), golden,
+                                               RetrievalConfig(), k, report=console.out)
+        table = format_ablation(rows, k)
+        console.out("\n" + table)
+        console.out(f"\nBest pipeline: {best_config.describe()} -> recall@{k} {best['recall']:.3f}, MRR {best['mrr']:.3f}")
+        Path(args.table).parent.mkdir(parents=True, exist_ok=True)
+        types = sorted({t for r in rows for t in r["by_type"]})
+        by_type_table = ["| Step | " + " | ".join(types) + " |", "|---|" + "---|" * len(types)]
+        by_type_table += [f"| {r['step']} | " + " | ".join(f"{r['by_type'].get(t, 0):.2f}" for t in types) + " |"
+                          for r in rows]
+        Path(args.table).write_text(f"# Retrieval ablation ({len(golden)} golden questions)\n\n{table}\n\n"
+                                    f"Recall@{k} by question type:\n\n" + "\n".join(by_type_table) +
+                                    f"\n\nBest pipeline: {best_config.describe()}\n", encoding="utf-8")
+        console.out(f"Table written to {args.table}")
+        if args.save:
+            save_config(best_config)
+            console.out(f"Saved to {CONFIG_FILE}; ask and chat now use it. Run `desk ingest` to build its index.")
+        return 0
+
+    config = load_config(args.config)
+    pipeline = pipeline_factory(config, rewriter)
+    pipeline.ingest()
+    if args.command == "eval-retrieval":
+        result = score_retrieval(pipeline, golden, k)
+        console.out(f"Pipeline: {config.describe()}")
+        console.out(f"recall@{k} = {result['recall']:.3f}   MRR = {result['mrr']:.3f}   ({len(golden)} questions)")
+        console.out("by type: " + ", ".join(f"{t} {v:.2f}" for t, v in sorted(by_type(result).items())))
+        for r in result["questions"]:
+            if args.details or r["recall"] < 1:
+                where = f"rank {r['rank']}" if r["rank"] else "MISS"
+                rewritten = f" (searched: {r['query']!r})" if r["query"] != r["question"] else ""
+                console.out(f"  {where:<7} {r['id']} [{r['type']}] {r['question']}{rewritten}")
+        return 0
+
+    golden = golden[:args.limit] if args.limit else golden
+    console.out(f"Answering {len(golden)} golden question(s) with {llm.settings.model}; judge: {judge.name}")
+    rows, s = run_answer_eval(llm, pipeline, golden, judge, args.out, k=k, sample=args.sample,
+                              report=console.out, sleep=sleep)
+    console.out(f"\nFaithfulness: {s['faithful']}/{s['judged']} = {s['faithfulness']:.2f}  "
+                f"({s['not_in_documents']} answered 'not in the documents'; details in {args.out})")
+    console.out(f"\nSpot check - read these {len(s['spot_check'])} and confirm or overrule the judge:")
+    for r in s["spot_check"]:
+        verdict = {True: "faithful", False: "UNFAITHFUL", None: "judge error"}[r["faithful"]]
+        console.out(f"\n--- {r['id']} [{r['type']}] judge: {verdict}")
+        console.out(f"Q: {r['question']}\nA: {r['answer']}\nRetrieved: {', '.join(r['retrieved'])}")
+        if r["unsupported_claims"]:
+            console.out("Unsupported: " + "; ".join(r["unsupported_claims"]))
+        console.out(f"Judge: {r['reason']}")
+    return 0
 
 
 # --- Challenge 4 ----------------------------------------------------------------------------------
@@ -355,9 +479,10 @@ def _chat_turn(text, conv, llm, settings, console, on_retry, sleep, retrieval=No
     sent = list(conv.messages)
     hits = []
     if retrieval:
-        # Naive on purpose: retrieve with the latest message only (a vague follow-up gives a vague query).
-        # The excerpts go only into this turn's request; the stored history keeps the user's own words.
-        hits = retrieval.retrieve(text, console)
+        # Challenge 4 retrieves with the latest message only; with query rewriting on (Challenge 5) the
+        # history turns a vague follow-up into a standalone query. The excerpts go only into this turn's
+        # request; the stored history keeps the user's own words.
+        hits = retrieval.retrieve(text, console, history=conv.messages[:-1])
         sent[-1] = {"role": "user", "content": build_rag_message(text, format_context(hits))}
 
     started = []

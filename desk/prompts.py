@@ -30,6 +30,16 @@ number) say plainly that you can't verify it, and suggest how to confirm it.
 
 NOT_IN_DOCUMENTS = "not in the documents"
 
+_CONFLICT_RULE = ("Only when an excerpt's label says it is superseded by another document, follow the newer document "
+                  "instead and say so: name the newer policy and its effective date, and mention that the older "
+                  "version differs. Documents on different topics are not versions of each other, even when their "
+                  "effective dates differ.")
+
+REWRITE_SYSTEM_PROMPT = """\
+You rewrite the user's latest message into one standalone search query for Meridian Supply Co.'s policy \
+documents and product catalog. Use the conversation to fill in what the message refers to. Keep SKUs, order IDs, \
+numbers and key terms exactly as written. Output only the query: no quotes, no explanation."""
+
 RAG_SYSTEM_PROMPT = f"""\
 You are Desk, the customer-operations assistant for Meridian Supply Co., a B2B distributor of industrial \
 supplies in India. Answer the question using ONLY the policy excerpts in the user's message.
@@ -38,6 +48,7 @@ Rules:
 - Every sentence that states a fact from the excerpts ends with the ID of the excerpt it comes from, in square \
 brackets, e.g. [returns.md#3]. Use only IDs that appear in the excerpts.
 - Do not use outside knowledge or assumptions about Meridian.
+- {_CONFLICT_RULE}
 - If the excerpts do not contain the answer, reply exactly: {NOT_IN_DOCUMENTS}
 - Be concise and professional."""
 
@@ -53,6 +64,7 @@ Each user message comes with Meridian policy excerpts retrieved for it. Rules:
 knowledge or assumptions about Meridian.
 - Every sentence that states a fact from the excerpts ends with the excerpt ID in square brackets, \
 e.g. [returns.md#3]. Use only IDs that appear in the excerpts.
+- {_CONFLICT_RULE}
 - If the excerpts do not contain the answer, reply exactly: {NOT_IN_DOCUMENTS}
 - Use the earlier messages to understand follow-up questions."""
 
