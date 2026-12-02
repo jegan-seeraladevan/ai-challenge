@@ -2,10 +2,13 @@
 
     desk ask "question"   Challenge 1: one question, one answer, usage footer.
     desk chat             Challenge 2: interactive chat with memory, streaming, /reset /save /load.
+    desk extract          Challenge 3: structured OrderRequest from every email -> results.jsonl / needs_review.jsonl.
+    desk eval-extract     Challenge 3: field-level accuracy against the hand labels, plus the SKU check.
 
 Exit codes: 0 = ok, 1 = the model call failed (ask), 2 = configuration / usage error.
 """
 import argparse
+import json
 import os
 import shlex
 import sys
@@ -15,6 +18,8 @@ from pathlib import Path
 
 from desk.config import ConfigError, load_settings
 from desk.conversation import Conversation, SessionError
+from desk.evaluate import evaluate, format_report, load_jsonl, sku_check
+from desk.extract import run_batch
 from desk.faults import FaultInjector
 from desk.llm import BedrockLLM
 from desk.prompts import CHAT_SYSTEM_PROMPT
@@ -96,6 +101,20 @@ def build_parser():
                       help="drop the oldest exchanges when the history passes this many tokens (default: DESK_HISTORY_TOKEN_LIMIT or 8000)")
     chat.add_argument("--no-pin", action="store_true", help="let the sliding window drop the first exchange too")
     _add_common_options(chat)
+
+    extract = sub.add_parser("extract", help="extract a structured OrderRequest from every customer email")
+    extract.add_argument("emails", nargs="?", default="data/emails", help="folder of .txt emails (default: data/emails)")
+    extract.add_argument("--out-dir", default="results", help="where to write results.jsonl and needs_review.jsonl (default: results)")
+    extract.add_argument("--limit", type=int, help="only the first N emails")
+    _add_common_options(extract)
+
+    ev = sub.add_parser("eval-extract", help="field-level accuracy of extracted results against the hand labels")
+    ev.add_argument("--out-dir", default="results", help="folder with results.jsonl and needs_review.jsonl (default: results)")
+    ev.add_argument("--labels", default="data/labels/extraction_15.json", help="hand labels (default: data/labels/extraction_15.json)")
+    ev.add_argument("--catalog", default="data/catalog.csv", help="catalog for the SKU check (default: data/catalog.csv)")
+    ev.add_argument("--emails", default="data/emails", help="email folder for the SKU check (default: data/emails)")
+    ev.add_argument("--details", action="store_true", help="also list every wrong field per email")
+    ev.add_argument("--transcript", metavar="FILE", help="also append everything printed to FILE (UTF-8)")
     return parser
 
 
@@ -128,6 +147,8 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input):
     console = Console(args.transcript)
     shown = " ".join(shlex.quote(a) for a in (argv if argv is not None else sys.argv[1:]))
     console.log(f"\n# {datetime.now().isoformat(timespec='seconds')}\n$ desk {shown}")
+    if args.command == "eval-extract":  # reads files only: needs no model settings
+        return run_eval(args, console)
 
     try:
         settings = load_settings(args.model, args.max_tokens, getattr(args, "history_limit", None))
@@ -144,7 +165,38 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input):
 
     if args.command == "ask":
         return run_ask(args, llm, settings, console, on_retry, sleep)
+    if args.command == "extract":
+        return run_extract(args, llm, settings, console, on_retry, sleep)
     return run_chat(args, llm, settings, console, on_retry, sleep, input_fn)
+
+
+# --- Challenge 3 ----------------------------------------------------------------------------------
+def run_extract(args, llm, settings, console, on_retry, sleep):
+    console.out(f"Extracting OrderRequests from {args.emails} with {settings.model} ...")
+    try:
+        run_batch(llm, args.emails, args.out_dir, settings, limit=args.limit, on_retry=on_retry,
+                  sleep=sleep, report=console.out)
+    except FileNotFoundError as exc:
+        console.err(f"Error: {exc}")
+        return 2
+    return 0
+
+
+def run_eval(args, console):
+    out = Path(args.out_dir)
+    results, reviews = load_jsonl(out / "results.jsonl"), load_jsonl(out / "needs_review.jsonl")
+    if not results and not reviews:
+        console.err(f"Error: no results in {out}. Run `desk extract` first.")
+        return 2
+    try:
+        labels = json.loads(Path(args.labels).read_text(encoding="utf-8"))["emails"]
+    except (OSError, ValueError, KeyError) as exc:
+        console.err(f"Error: could not read labels from {args.labels}: {exc}")
+        return 2
+    scores, per_email = evaluate(results, labels)
+    skus = sku_check(results, args.catalog, args.emails)
+    console.out(format_report(scores, per_email, skus, results, reviews, show_details=args.details))
+    return 0
 
 
 # --- Challenge 1 ----------------------------------------------------------------------------------

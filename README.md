@@ -136,10 +136,73 @@ Design notes:
 - **Retries while streaming.** A failure before the first word appears is retried as in Challenge 1. After text is on screen it is not retried, because the user would see a second answer after the partial one. The turn is reported as interrupted and the question is not kept in the history, so the conversation stays consistent.
 - **Sessions** are JSON (messages plus running totals) in `sessions/`, which is gitignored because it contains conversation text. Session names are restricted to letters, digits, `-` and `_`, so a name cannot point outside the folder.
 
+## Challenge 3: Structured outputs
+
+```powershell
+desk extract            # all 30 emails -> results/results.jsonl + results/needs_review.jsonl
+desk eval-extract       # one command: field-level accuracy on the 15 hand-labelled emails + SKU check
+```
+
+Options: `desk extract [EMAIL_DIR] --out-dir DIR --limit N --model ID` and
+`desk eval-extract --out-dir DIR --labels FILE --details` (lists every wrong field per email).
+
+### The `OrderRequest` schema
+
+Defined once in [`desk/schemas.py`](desk/schemas.py) (Pydantic). The same model produces the JSON schema sent
+to the model and validates what comes back.
+
+| Field | Type | Notes |
+|---|---|---|
+| `customer` | string | Company name |
+| `intents` | list of `order` / `status` / `complaint` / `return` / `other` | Every request in the email, main one first, no duplicates |
+| `primary_intent` | one of the above | Must equal `intents[0]` |
+| `line_items[]` | `action` (`order`/`return`), `sku` (or `null`), `description`, `quantity`, `unit` | Only products to order or return |
+| `order_refs` | list of `MS-12345` | Normalised, e.g. `MS10479` -> `MS-10479` |
+| `requested_date` | date or `null` | Relative dates resolved from the email's Date header |
+| `urgency` | `low` / `normal` / `high` | |
+| `confidence` | number 0-1 | The model's own confidence |
+| `summary` | string | One sentence |
+
+**Multi-intent emails (defined by the schema):** `intents` lists every request with the main one first, and
+`primary_intent` must match it. Each line item carries an `action`, so "return the 1 in tees and send 1/2 in
+instead" becomes one `OrderRequest` with a `return` line and an `order` line. Questions that only support a
+request (price, stock, return fee) are part of that request, not an extra intent.
+
+**SKUs:** `sku` is filled only when the email states a Meridian SKU. A product described in words keeps
+`sku: null` and the customer's description. The model is told never to guess.
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| `OrderRequest` schema with customer, intent, line items, requested date, urgency, confidence | [`desk/schemas.py`](desk/schemas.py) | `test_valid_output_parses`, `test_schema_is_closed_and_uses_only_supported_keywords` |
+| Use the provider's structured-output / JSON-schema mode | [`desk/llm.py`](desk/llm.py) `structured()`: `output_config.format = {type: json_schema, schema}` on Bedrock | `test_request_uses_structured_output_mode_and_extraction_prompt` |
+| Validate every response; re-prompt with the error, max 2 repairs; then `needs_review` | [`desk/extract.py`](desk/extract.py) `extract_email` | `test_invalid_output_is_repaired_with_the_validation_error`, `test_still_invalid_after_two_repairs_goes_to_needs_review`, `test_model_call_failure_goes_to_needs_review`, `test_rules_the_schema_cannot_express_are_validated` |
+| Batch all 30 emails, write `results.jsonl` | [`desk/extract.py`](desk/extract.py) `run_batch`, `desk extract` | `test_batch_puts_every_email_in_results_or_needs_review`, `test_extract_command_writes_results` |
+| Hand-label 15 emails, print field-level accuracy | [`data/labels/extraction_15.json`](data/labels/extraction_15.json), [`desk/evaluate.py`](desk/evaluate.py) | `test_field_level_accuracy_and_missing_emails_count_as_wrong` |
+| Done: 100% parse and validate, or land in `needs_review` | Every email is written to exactly one of the two files | `test_batch_puts_every_email_in_results_or_needs_review` |
+| Done: accuracy report with one command | `desk eval-extract` (needs no model or credentials) | `test_eval_command_needs_no_model_settings` |
+| Done: multi-intent handled as the schema defines | `intents` + `primary_intent` + per-item `action` | `test_multi_intent_email_is_one_request_with_order_and_return_lines` |
+| Break it: count SKUs that don't exist in `catalog.csv` | `desk eval-extract` SKU check (not in catalog / not written in the email) | `test_sku_check_flags_unknown_and_guessed_skus` |
+
+Design notes:
+
+- **Two layers of guarantee.** Structured-output mode makes the reply match the JSON schema. Pydantic then checks
+  what JSON Schema can't express here: SKU and order-ID formats, quantity > 0, confidence 0-1, unique intents,
+  and `primary_intent == intents[0]`. Only a failure of those checks triggers a repair.
+- **Nothing is silently dropped.** API failures and outputs still invalid after 2 repairs go to
+  `needs_review.jsonl` with the errors and the last output. An email missing from `results.jsonl` counts as
+  wrong on every field in the accuracy report.
+- **Labels.** The 15 labels were drafted from the seed generator's ground truth, then checked against each
+  email by hand (for example, email_013 gives no order number, so `order_refs` is empty). A `null` SKU means
+  the email has no SKU; `catalog_sku` records which product the customer meant, for reference only.
+- `results/` is regenerated on every run and is gitignored.
+
 ## Project layout
 
 ```
-desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory)
+desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
+                 OrderRequest schema, extraction, evaluation)
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)
 seed/            seed generator and answer keys (answer keys are never given to Desk)

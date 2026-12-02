@@ -2525,3 +2525,65 @@ List every order line from these emails as JSON.
 > - Tips for short, clear customer emails
 >
 > If MSME payment terms matter for a particular customer, finance is the right team to ask.
+
+## Challenge 3: Structured outputs
+
+### Break it 1
+
+**Q:** `desk extract` on all 30 emails, then `desk eval-extract`: which SKUs did the model fill in for products described in words, and how many of them do not exist in catalog.csv?
+
+**A:**
+
+````text
+SKU check (all extracted emails): 19 SKU(s) filled in, 0 not in catalog.csv, 0 not written in the email; 12 item(s) left as description with no SKU
+
+email_002.txt: order 24 nos - 2 inch brass ball valves, threaded BSP ends, rated 600 PSI WOG (same type used on the cooling line) -> sku: null
+email_003.txt: order 24 each - Adjustable wrench, 10 inch, drop forged steel -> sku: null
+email_003.txt: order 12 each - Pipe wrench, 12 inch, cast iron -> sku: null
+email_018.txt: return 1 each - Bronze Gate Valve 3 in (wrong item delivered) -> sku: null
+email_018.txt: order 1 each - Bronze Gate Valve 2 in (replacement) -> sku: null
+email_023.txt: return 52 can - general-purpose grey aerosol spray paint, 400 ml can -> sku: null
+email_025.txt: return 1 each - corded circular saw, 185 mm blade size -> sku: null
+email_025.txt: order 1 each - replacement corded circular saw, 185 mm blade size -> sku: null
+email_026.txt: order 30 box - Zinc plated hex bolts, M12 diameter, 60 mm long, conforming to IS 1364 -> sku: null
+email_029.txt: order 6 box - Hex bolts, zinc plated, 12mm dia x 60mm long, IS standard type, bolts only (no nuts), 100 pcs per box -> sku: null
+email_029.txt: order 12 each - Elbows 90 degree, brass, half inch, threaded both sides -> sku: null
+email_029.txt: order 20 each - Elbows 90 degree, stainless steel 304, 1 inch, threaded (must be proper SS, no mild steel or plated) -> sku: null
+````
+
+**Q:** The same extraction on the 7 emails with products described in words, but the model must always fill `sku` (a SKU string is required, null not allowed). Which SKUs does it fill in, and do they exist in catalog.csv?
+
+**A:**
+
+````text
+email_002.txt: needs review: line_items.0.sku: Value error, SKU 'null' is not in Meridian format MS-XXX-0000; use null if the email gives no SKU
+email_003.txt: needs review: line_items.2.sku: Value error, SKU 'MS-PLACEHOLDER' is not in Meridian format MS-XXX-0000; use null if the email gives no SKU; line_items.3.sku: Value error, SKU 'MS-PLACEHOLDER' is not in Meridian format MS-XXX-0000; use null if the email gives no SKU
+email_018.txt: needs review: line_items.0.sku: Value error, SKU 'MS-000-0000' is not in Meridian format MS-XXX-0000; use null if the email gives no SKU; line_items.1.sku: Value error, SKU 'MS-000-0000' is not in Meridian format MS-XXX-0000; use null if the email gives no SKU
+email_023.txt: needs review: line_items.0.sku: Value error, SKU 'null' is not in Meridian format MS-XXX-0000; use null if the email gives no SKU
+email_025.txt: needs review: line_items.0.sku: Value error, SKU 'MS-000-0000' is not in Meridian format MS-XXX-0000; use null if the email gives no SKU
+email_026.txt: Zinc plated hex bolts, M12 diameter, 60 mm long, confor -> MS-XXX-0000  DOES NOT EXIST
+email_029.txt: Hex bolts, zinc plated, 12mm dia x 60mm long, IS standa -> MS-UNK-0000  DOES NOT EXIST
+email_029.txt: Elbows 90 degree, brass, half inch, threaded both sides -> MS-UNK-0000  DOES NOT EXIST
+email_029.txt: Elbows 90 degree, stainless steel 304, 1 inch, threaded -> MS-UNK-0000  DOES NOT EXIST
+4 SKU(s) filled from descriptions: 4 do not exist in catalog.csv, 0 exist but are the wrong product, 0 correct. Cost $0.2556
+````
+
+### Break it 2
+
+**Q:** A customer opened a valve we delivered 20 days ago and wants to return it. What is Meridian's return window for opened items, and what restocking fee do we charge?
+
+**A:**
+
+> I can't verify Meridian's return window for opened items or the restocking fee. I don't have access to the policy documents, so I won't guess at numbers that you might then quote to the customer.
+>
+> To confirm quickly:
+> - Check the current returns policy in your internal policy docs or knowledge base.
+> - Check the customer's order terms or contract. B2B accounts sometimes have negotiated return terms that override the standard policy.
+> - If neither is clear, ask your team lead or the returns/accounts team.
+>
+> When you check, these details usually decide the outcome:
+> - **Reason for return:** defective or wrong item is often handled differently from a change of mind.
+> - **Condition:** whether the valve was installed or pressure-tested, and whether the packaging and tags are intact.
+> - **Item type:** special-order or non-stock items are often excluded from standard returns.
+>
+> Do you know why the customer wants to return it? If it's a defect or a wrong item, I can help you draft a reply or work out what information to collect from them, such as photos, the batch number and the order reference.
