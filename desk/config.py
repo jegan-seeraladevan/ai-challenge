@@ -1,0 +1,49 @@
+"""Settings read from environment variables (loaded from .env by the CLI)."""
+import os
+from dataclasses import dataclass
+
+# Sonnet 5.5 list price (USD per 1M tokens). Bedrock pricing can differ: override in .env.
+DEFAULT_PRICE_INPUT_PER_MTOK = 2.0
+DEFAULT_PRICE_OUTPUT_PER_MTOK = 10.0
+
+
+class ConfigError(Exception):
+    """A required setting is missing or invalid."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    model: str
+    region: str
+    max_tokens: int
+    timeout_seconds: float
+    price_input_per_mtok: float
+    price_output_per_mtok: float
+
+
+def _number(name, default, cast):
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return cast(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a number, got {raw!r}") from None
+
+
+def load_settings(model_override=None, max_tokens_override=None):
+    """Build Settings from env vars. The model comes from --model, DESK_MODEL or BEDROCK_MODEL_ID."""
+    model = model_override or os.getenv("DESK_MODEL") or os.getenv("BEDROCK_MODEL_ID")
+    if not model:
+        raise ConfigError("No model configured. Set DESK_MODEL (or BEDROCK_MODEL_ID) in .env, or pass --model.")
+    max_tokens = max_tokens_override or _number("DESK_MAX_TOKENS", 4096, int)
+    if max_tokens < 1:
+        raise ConfigError("max tokens must be at least 1")
+    return Settings(
+        model=model,
+        region=os.getenv("AWS_DEFAULT_REGION") or "us-east-1",
+        max_tokens=max_tokens,
+        timeout_seconds=_number("DESK_TIMEOUT_SECONDS", 60.0, float),
+        price_input_per_mtok=_number("PRICE_INPUT_PER_MTOK", DEFAULT_PRICE_INPUT_PER_MTOK, float),
+        price_output_per_mtok=_number("PRICE_OUTPUT_PER_MTOK", DEFAULT_PRICE_OUTPUT_PER_MTOK, float),
+    )

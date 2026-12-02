@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meridian-desk"
+version = "0.1.0"
+description = "Desk: customer-operations assistant for Meridian Supply Co. (Agentic AI Engineering challenges)"
+requires-python = ">=3.10"
+dependencies = ["boto3>=1.34", "python-dotenv>=1.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3,<9"]  # pytest 9.2.0 crashes at startup (NodeId._str_cache AttributeError)
+
+[project.scripts]
+desk = "desk.cli:run"
+
+[tool.setuptools]
+packages = ["desk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# Keep pytest's temp files inside the project: the shared Windows temp folder can be locked by other processes.
+addopts = "--basetemp=.pytest_tmp"

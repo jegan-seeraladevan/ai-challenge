@@ -5,6 +5,12 @@ agentic-ai-15-challenges.pdf
 .venv/
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+.pytest_tmp/
+
+# Local run transcripts (desk --transcript output) - not committed
+docs/**/*.txt
 
 # Secrets - never commit
 .env
