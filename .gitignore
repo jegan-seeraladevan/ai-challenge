@@ -12,6 +12,9 @@ __pycache__/
 # Local run transcripts (desk --transcript output) - not committed
 docs/**/*.txt
 
+# Saved chat sessions (contain conversation text) - not committed
+sessions/
+
 # Secrets - never commit
 .env
 *.csv.bak

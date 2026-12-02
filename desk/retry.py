@@ -2,6 +2,8 @@
 
 Retryable  : rate limits (429), server errors (5xx), timeouts, network failures.
 Not retried: bad requests (400), auth/permission errors, missing credentials - retrying can't fix these.
+Streaming  : a failure is only retried before the first word of the answer has been shown. Once text is on
+             screen, a retry would print a second answer after the partial one, so it is reported instead.
 """
 import random
 import time
@@ -37,8 +39,18 @@ class DeskError(Exception):
         self.retryable = retryable
 
 
+class StreamInterrupted(Exception):
+    """A streamed answer failed after part of it was already shown to the user."""
+
+    def __init__(self, original):
+        super().__init__(str(original))
+        self.original = original
+
+
 def classify(exc):
     """Return (retryable, short human-readable reason) for an exception from a model call."""
+    if isinstance(exc, StreamInterrupted):
+        return False, f"the answer was interrupted part-way ({classify(exc.original)[1]})"
     if isinstance(exc, ClientError):
         err = exc.response.get("Error", {})
         code = err.get("Code", "UnknownError")

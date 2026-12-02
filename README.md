@@ -30,6 +30,9 @@ copy .env.example .env      # then fill in your keys
 | `DESK_TIMEOUT_SECONDS` | no | `60` | Read timeout per attempt |
 | `PRICE_INPUT_PER_MTOK`, `PRICE_OUTPUT_PER_MTOK` | no | `2.00`, `10.00` | USD per 1M tokens, for the cost estimate |
 | `DESK_SIMULATE` | no | - | Same as `--simulate` |
+| `DESK_HISTORY_TOKEN_LIMIT` | no | `8000` | Chat: drop the oldest exchanges past this many tokens |
+| `DESK_PIN_FIRST` | no | `true` | Chat: keep the first exchange when the window slides |
+| `DESK_SESSIONS_DIR` | no | `sessions` | Chat: folder for `/save` and `/load` |
 
 ## Challenge 1: One call
 
@@ -81,10 +84,62 @@ pytest -v
 
 The Break-it findings are in [`NOTES.md`](NOTES.md). `--transcript FILE` appends a command and everything it printed to a UTF-8 file, for keeping your own record of runs. Transcripts under `docs/` are gitignored.
 
+## Challenge 2: Conversation
+
+```powershell
+desk chat
+```
+
+```
+Desk chat | model: global.anthropic.claude-sonnet-5-5 | history limit: 8,000 tokens (first exchange pinned)
+Type /help for commands, /exit to quit.
+
+you> Which valve types do distributors usually stock?
+desk> Most stock ball, gate, globe, check and butterfly valves ...      <- printed word by word as it arrives
+[turn 1] in 412 | out 180 | first token 0.84s | total 3.10s | $0.002624
+[session] in 412 | out 180 | $0.002624 | history ~600/8,000 tokens, 1 exchange(s)
+
+you> and what about the second one?
+...
+```
+
+(The numbers above are only an example.)
+
+Options: `--load NAME`, `--history-limit TOKENS`, `--no-pin`, plus `--model`, `--max-tokens`, `--simulate`, `--transcript` as for `ask`.
+
+| Command | Effect |
+|---|---|
+| `"""` | Start a multi-line message: paste or type lines, then a line with `"""` sends them as one message |
+| `/reset` | Start a new conversation (clears history and running totals) |
+| `/save NAME` | Save the conversation to `sessions/NAME.json` |
+| `/load NAME` | Load a saved conversation and continue it |
+| `/history` | Show the size of the history sent each turn |
+| `/help`, `/exit` | Help; quit (Ctrl+C also quits) |
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| `desk chat` keeps a message list and sends all of it each turn | [`desk/cli.py`](desk/cli.py) `run_chat`, [`desk/conversation.py`](desk/conversation.py) | `test_follow_up_sends_the_whole_conversation` |
+| Stream tokens to the terminal as they arrive | [`desk/llm.py`](desk/llm.py) `chat_stream` (`invoke_model_with_response_stream`); each text piece is printed immediately | `test_answer_streams_piece_by_piece_and_ignores_thinking`, `test_streamed_text_appears_in_terminal` |
+| System prompt with role, tone and "if you don't know, say so" | [`desk/prompts.py`](desk/prompts.py) `CHAT_SYSTEM_PROMPT` | `test_chat_uses_system_prompt_with_role_tone_and_dont_know_rule` |
+| `/reset`, `/save <name>`, `/load <name>`, sessions as JSON | [`desk/cli.py`](desk/cli.py) `_run_command`, [`desk/conversation.py`](desk/conversation.py) `save` / `load` | `test_reset_clears_history_and_totals`, `test_save_then_load_continues_the_conversation`, `test_load_option_and_running_total_continue`, `test_unsafe_session_names_are_rejected`, `test_loading_a_missing_session_is_reported_and_chat_continues` |
+| Tokens per turn and a running total | [`desk/usage.py`](desk/usage.py) `format_turn_footer` | `test_tokens_per_turn_and_running_total` |
+| Sliding window: drop the oldest turns past a token limit | [`desk/conversation.py`](desk/conversation.py) `apply_window` | `test_window_drops_oldest_exchanges_but_keeps_first_exchange_pinned`, `test_window_is_applied_in_chat_and_reported`, `test_window_never_drops_the_new_question` |
+| Stretch: system prompt and first user message pinned | System prompt is sent separately and never dropped; the first exchange is pinned (`--no-pin` turns this off) | `test_window_drops_oldest_exchanges_but_keeps_first_exchange_pinned`, `test_window_without_pin_drops_from_the_very_start` |
+
+Design notes:
+
+- **Memory is the message list.** Every turn sends the system prompt plus the whole (windowed) history, which is why input tokens grow each turn. That growth is visible in the `[turn N] in ...` line.
+- **Token estimate.** History size is estimated from characters, calibrated after every turn against the input-token count Bedrock reported, so the window acts on real token counts instead of a fixed guess.
+- **The window drops whole exchanges** (a question and its answer together), so the history always starts with a user message and roles alternate. The pinned first exchange is the first user message *and* its reply, for the same reason.
+- **Retries while streaming.** A failure before the first word appears is retried as in Challenge 1. After text is on screen it is not retried, because the user would see a second answer after the partial one. The turn is reported as interrupted and the question is not kept in the history, so the conversation stays consistent.
+- **Sessions** are JSON (messages plus running totals) in `sessions/`, which is gitignored because it contains conversation text. Session names are restricted to letters, digits, `-` and `_`, so a name cannot point outside the folder.
+
 ## Project layout
 
 ```
-desk/            the Desk package (CLI, config, model client, retry, usage footer)
+desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory)
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)
 seed/            seed generator and answer keys (answer keys are never given to Desk)
