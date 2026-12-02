@@ -49,7 +49,8 @@ def env(monkeypatch, tmp_path):
 
 def run_cli(argv, fake):
     sleeps = []
-    code = main(argv, llm_factory=lambda settings, fault: BedrockLLM(settings, client=fake, fault=fault),
+    # --no-rag: Challenge 1 behaviour (one plain call); RAG for `ask` is tested in test_ch04.py
+    code = main([*argv, "--no-rag"], llm_factory=lambda settings, fault: BedrockLLM(settings, client=fake, fault=fault),
                 sleep=sleeps.append)
     return code, sleeps
 

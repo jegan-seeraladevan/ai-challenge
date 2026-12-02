@@ -1,7 +1,9 @@
 """Command line.
 
     desk ask "question"   Challenge 1: one question, one answer, usage footer.
-    desk chat             Challenge 2: interactive chat with memory, streaming, /reset /save /load.
+                          Challenge 4: answered from the policy documents with citations (--no-rag: plain call).
+    desk chat             Challenge 2: interactive chat with memory, streaming, /reset /save /load (+ RAG, Ch 4).
+    desk ingest           Challenge 4: chunk, embed and index data/policies (idempotent).
     desk extract          Challenge 3: structured OrderRequest from every email -> results.jsonl / needs_review.jsonl.
     desk eval-extract     Challenge 3: field-level accuracy against the hand labels, plus the SKU check.
 
@@ -16,13 +18,15 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from desk.config import ConfigError, load_settings
+from desk.config import ConfigError, load_settings, rag_dir, rag_top_k
 from desk.conversation import Conversation, SessionError
 from desk.evaluate import evaluate, format_report, load_jsonl, sku_check
 from desk.extract import run_batch
 from desk.faults import FaultInjector
 from desk.llm import BedrockLLM
-from desk.prompts import CHAT_SYSTEM_PROMPT
+from desk.prompts import (CHAT_RAG_SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT, NOT_IN_DOCUMENTS, RAG_SYSTEM_PROMPT,
+                          build_rag_message)
+from desk.rag import cited_ids, format_context
 from desk.retry import DeskError, StreamInterrupted
 from desk.usage import estimate_cost, format_footer, format_turn_footer
 
@@ -86,20 +90,32 @@ def _add_common_options(p):
     p.add_argument("--transcript", metavar="FILE", help="also append everything printed to FILE (UTF-8)")
 
 
+def _add_rag_options(p):
+    p.add_argument("--no-rag", action="store_true", help="do not retrieve policy excerpts (the Challenge 1/2 behaviour)")
+    p.add_argument("--top-k", type=int, help="number of excerpts to retrieve (default: DESK_RAG_TOP_K or 4)")
+    p.add_argument("--debug", action="store_true", help="print the retrieved excerpts and their similarity scores")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="desk", description="Desk - customer-operations assistant for Meridian Supply Co.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    ask = sub.add_parser("ask", help="ask Desk one question (a single LLM call)")
+    ask = sub.add_parser("ask", help="ask Desk one question (answered from the policy documents)")
     ask.add_argument("question", help="the question, in quotes")
     ask.add_argument("--temperature", type=_temperature, help="sampling temperature 0-1 (some models reject non-default values)")
+    _add_rag_options(ask)
     _add_common_options(ask)
+
+    ingest = sub.add_parser("ingest", help="chunk, embed and index the policy documents (safe to re-run)")
+    ingest.add_argument("folder", nargs="?", default="data/policies", help="folder of .md policies (default: data/policies)")
+    ingest.add_argument("--transcript", metavar="FILE", help="also append everything printed to FILE (UTF-8)")
 
     chat = sub.add_parser("chat", help="interactive chat that remembers the conversation and streams answers")
     chat.add_argument("--load", metavar="NAME", help="start from a saved session")
     chat.add_argument("--history-limit", type=int, metavar="TOKENS",
                       help="drop the oldest exchanges when the history passes this many tokens (default: DESK_HISTORY_TOKEN_LIMIT or 8000)")
     chat.add_argument("--no-pin", action="store_true", help="let the sliding window drop the first exchange too")
+    _add_rag_options(chat)
     _add_common_options(chat)
 
     extract = sub.add_parser("extract", help="extract a structured OrderRequest from every customer email")
@@ -136,7 +152,56 @@ def describe_failure(exc):
     return f"Error: {reason}. Not retried, because retrying cannot fix this kind of error."
 
 
-def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input):
+def _default_index():
+    from desk.rag import PolicyIndex
+    return PolicyIndex(rag_dir())
+
+
+class Retrieval:
+    """RAG settings for one ask/chat run: the index, how many excerpts, and whether to print them."""
+
+    def __init__(self, index, k, debug):
+        self.index, self.k, self.debug = index, k, debug
+
+    def retrieve(self, query, console):
+        hits = self.index.search(query, self.k)
+        if self.debug:
+            console.err(f"[retrieved {len(hits)} excerpt(s) for: {query[:80]!r}]")
+            for rank, h in enumerate(hits, 1):
+                preview = " ".join(h.text.split())[:150]
+                console.err(f"  {rank}. {h.id:<40} score {h.score:.3f}  {preview}")
+        return hits
+
+
+def _open_retrieval(args, index_factory, console):
+    """Retrieval for ask/chat, or None with --no-rag. Raises ConfigError if the index is missing or empty."""
+    if args.no_rag:
+        return None
+    k = args.top_k or rag_top_k()
+    if k < 1:
+        raise ConfigError("--top-k must be at least 1")
+    try:
+        index = index_factory()
+    except ImportError as exc:
+        raise ConfigError(f"the vector index needs chromadb ({exc}); run: pip install -e .") from None
+    if index.count() == 0:
+        raise ConfigError("the policy index is empty. Run `desk ingest` first, or use --no-rag.")
+    return Retrieval(index, k, args.debug)
+
+
+def _print_sources(text, hits, console):
+    if text.strip().lower().rstrip(".") == NOT_IN_DOCUMENTS:
+        console.out("Sources: none (not in the documents)")
+        return
+    retrieved = {h.id for h in hits}
+    cited = cited_ids(text)
+    console.out("Sources: " + (", ".join(cited) if cited else "none cited"))
+    for c in cited:
+        if c not in retrieved:
+            console.err(f"[warning: {c} is cited but was not among the retrieved excerpts]")
+
+
+def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, index_factory=_default_index):
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # answers may contain ₹ etc.
@@ -149,11 +214,14 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input):
     console.log(f"\n# {datetime.now().isoformat(timespec='seconds')}\n$ desk {shown}")
     if args.command == "eval-extract":  # reads files only: needs no model settings
         return run_eval(args, console)
+    if args.command == "ingest":  # local embeddings only: needs no model settings
+        return run_ingest(args, console, index_factory)
 
     try:
         settings = load_settings(args.model, args.max_tokens, getattr(args, "history_limit", None))
         fault = FaultInjector.parse(args.simulate or os.getenv("DESK_SIMULATE"))
         llm = llm_factory(settings, fault=fault)
+        retrieval = _open_retrieval(args, index_factory, console) if args.command in ("ask", "chat") else None
     except (ConfigError, ValueError) as exc:
         console.err(f"Configuration error: {exc}")
         return 2
@@ -164,10 +232,29 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input):
         console.err(f"! Attempt {attempt}/{max_attempts} failed: {reason}. Retrying in {delay:.1f}s ...")
 
     if args.command == "ask":
-        return run_ask(args, llm, settings, console, on_retry, sleep)
+        return run_ask(args, llm, settings, console, on_retry, sleep, retrieval)
     if args.command == "extract":
         return run_extract(args, llm, settings, console, on_retry, sleep)
-    return run_chat(args, llm, settings, console, on_retry, sleep, input_fn)
+    return run_chat(args, llm, settings, console, on_retry, sleep, input_fn, retrieval)
+
+
+# --- Challenge 4 ----------------------------------------------------------------------------------
+def run_ingest(args, console, index_factory):
+    try:
+        index = index_factory()
+        stats = index.ingest(args.folder)
+    except FileNotFoundError as exc:
+        console.err(f"Error: {exc}")
+        return 2
+    except ImportError as exc:
+        console.err(f"Error: the vector index needs chromadb ({exc}); run: pip install -e .")
+        return 2
+    s = stats
+    console.out(f"Ingested {s['files']} file(s) from {args.folder} into {s['chunks']} chunk(s): "
+                f"{s['added']} added, {s['updated']} updated, {s['unchanged']} unchanged, {s['removed']} removed.")
+    console.out(f"Index {rag_dir()} now holds {s['total']} chunk(s). "
+                f"Embedding model: {getattr(index.embedder, 'name', type(index.embedder).__name__)}.")
+    return 0
 
 
 # --- Challenge 3 ----------------------------------------------------------------------------------
@@ -200,9 +287,14 @@ def run_eval(args, console):
 
 
 # --- Challenge 1 ----------------------------------------------------------------------------------
-def run_ask(args, llm, settings, console, on_retry, sleep):
+def run_ask(args, llm, settings, console, on_retry, sleep, retrieval=None):
+    question, extra = args.question, {}
+    if retrieval:
+        hits = retrieval.retrieve(args.question, console)
+        question = build_rag_message(args.question, format_context(hits))
+        extra = {"system": RAG_SYSTEM_PROMPT}
     try:
-        answer = llm.ask(args.question, temperature=args.temperature, on_retry=on_retry, sleep=sleep)
+        answer = llm.ask(question, temperature=args.temperature, on_retry=on_retry, sleep=sleep, **extra)
     except DeskError as exc:
         console.err(describe_failure(exc))
         return 1
@@ -211,16 +303,19 @@ def run_ask(args, llm, settings, console, on_retry, sleep):
         console.err("[warning: the answer was cut off at the max-tokens limit]")
     elif answer.stop_reason == "refusal":
         console.err("[note: the model declined this request]")
+    if retrieval:
+        _print_sources(answer.text, hits, console)
     console.out(format_footer(answer, settings))
     return 0
 
 
 # --- Challenge 2 ----------------------------------------------------------------------------------
-def run_chat(args, llm, settings, console, on_retry, sleep, input_fn):
-    conv = Conversation(CHAT_SYSTEM_PROMPT, settings.history_token_limit,
+def run_chat(args, llm, settings, console, on_retry, sleep, input_fn, retrieval=None):
+    conv = Conversation(CHAT_RAG_SYSTEM_PROMPT if retrieval else CHAT_SYSTEM_PROMPT, settings.history_token_limit,
                         pin_first=settings.pin_first and not args.no_pin)
     pinned = "first exchange pinned" if conv.pin_first else "nothing pinned"
-    console.out(f"Desk chat | model: {settings.model} | history limit: {conv.token_limit:,} tokens ({pinned})")
+    rag = f"policy retrieval on (top {retrieval.k})" if retrieval else "policy retrieval off"
+    console.out(f"Desk chat | model: {settings.model} | history limit: {conv.token_limit:,} tokens ({pinned}) | {rag}")
     console.out("Type /help for commands, /exit to quit.")
     if args.load and not _load_session(conv, args.load, settings, console):
         return 2
@@ -239,25 +334,31 @@ def run_chat(args, llm, settings, console, on_retry, sleep, input_fn):
             text = _read_multiline(input_fn, console)
             if not text:
                 continue
-            _chat_turn(text, conv, llm, settings, console, on_retry, sleep)
+            _chat_turn(text, conv, llm, settings, console, on_retry, sleep, retrieval)
             continue
         if text.startswith("/"):
             if _run_command(text, conv, settings, console) == "exit":
                 break
             continue
-        _chat_turn(text, conv, llm, settings, console, on_retry, sleep)
+        _chat_turn(text, conv, llm, settings, console, on_retry, sleep, retrieval)
     console.out(f"Session ended: {conv.turns} turn(s), {conv.input_tokens:,} tokens in, "
                 f"{conv.output_tokens:,} tokens out, ${conv.cost:.6f}.")
     return 0
 
 
-def _chat_turn(text, conv, llm, settings, console, on_retry, sleep):
+def _chat_turn(text, conv, llm, settings, console, on_retry, sleep, retrieval=None):
     conv.add_user(text)
     dropped = conv.apply_window()
     if dropped:
         kept = "; the first exchange is kept" if conv.pin_first else ""
         console.err(f"[window: dropped the {dropped} oldest exchange(s) to stay under {conv.token_limit:,} tokens{kept}]")
     sent = list(conv.messages)
+    hits = []
+    if retrieval:
+        # Naive on purpose: retrieve with the latest message only (a vague follow-up gives a vague query).
+        # The excerpts go only into this turn's request; the stored history keeps the user's own words.
+        hits = retrieval.retrieve(text, console)
+        sent[-1] = {"role": "user", "content": build_rag_message(text, format_context(hits))}
 
     started = []
 
@@ -295,6 +396,8 @@ def _chat_turn(text, conv, llm, settings, console, on_retry, sleep):
         console.err("[warning: the answer was cut off at the max-tokens limit]")
     elif answer.stop_reason == "refusal":
         console.err("[note: the model declined this request]")
+    if retrieval:
+        _print_sources(answer.text, hits, console)
     console.out(format_turn_footer(answer, cost, conv))
 
 

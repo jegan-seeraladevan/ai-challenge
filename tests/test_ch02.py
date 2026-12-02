@@ -84,7 +84,8 @@ def chat(lines, fake, *args):
             raise EOFError
         return lines.pop(0)
 
-    code = main(["chat", *args], llm_factory=lambda settings, fault: BedrockLLM(settings, client=fake, fault=fault),
+    # --no-rag: Challenge 2 behaviour; RAG in chat is tested in test_ch04.py
+    code = main(["chat", *args, "--no-rag"], llm_factory=lambda settings, fault: BedrockLLM(settings, client=fake, fault=fault),
                 sleep=sleeps.append, input_fn=fake_input)
     return code, sleeps
 

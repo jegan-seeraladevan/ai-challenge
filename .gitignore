@@ -18,6 +18,9 @@ sessions/
 # Extraction output (desk extract) - regenerated on every run, not committed
 results/
 
+# Local vector index (desk ingest) - rebuilt from data/policies, not committed
+.rag/
+
 # Secrets - never commit
 .env
 *.csv.bak

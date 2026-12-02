@@ -2587,3 +2587,128 @@ email_029.txt: Elbows 90 degree, stainless steel 304, 1 inch, threaded -> MS-UNK
 > - **Item type:** special-order or non-stock items are often excluded from standard returns.
 >
 > Do you know why the customer wants to return it? If it's a defect or a wrong item, I can help you draft a reply or work out what information to collect from them, such as photos, the batch number and the order reference.
+
+## Challenge 4: Naive RAG
+
+### Break it 1
+
+**Q:** What is MS-VLV-0200 and how much does it cost?
+
+**A:**
+
+> not in the documents
+> Sources: none (not in the documents)
+
+### Break it 2
+
+**Q:** What discount applies to an order line of 300 units of one SKU?
+
+**A:**
+
+> A line of 300 units of one SKU falls in the 250-499 tier, which gets an 8% discount off the catalog list price [bulk-pricing.md#1]. The discount is calculated per order line, based on the quantity of a single SKU on that line [bulk-pricing.md#1]. The discounted unit price is rounded to 2 decimal places, and the line total is calculated from that rounded price [bulk-pricing.md#1].
+> Sources: bulk-pricing.md#1
+
+### Break it 3
+
+**Q:** What is the return window and restocking fee for opened items?
+
+**A:**
+
+> Two excerpts give different figures for opened items, depending on the policy version.
+>
+> - **Current update, effective 2026-07-01:** Opened or used items may be returned within 14 days of delivery if they are in resaleable condition. [returns-update-2026.md#1] A 25% restocking fee applies to the value of these items and is deducted from the credit or refund. [returns-update-2026.md#1]
+> - **Earlier policy, effective 2024-04-01 (v3.0):** Opened or used items in resaleable condition may be returned within 30 days of delivery. [returns.md#1] A 20% restocking fee is deducted from the refund or credit note. [returns.md#1]
+>
+> The excerpts do not say outright that the 2026 update replaces the 2024 policy. However, its stated purpose is a change of approach to opened returns. [returns-update-2026.md#1] For returns on or after 2026-07-01, the 14-day window and 25% fee are the figures in the newer document. [returns-update-2026.md#1]
+> Sources: returns-update-2026.md#1, returns.md#1
+
+### Break it 4
+
+**Q:** What is the standard shipping charge, and when is shipping free?
+
+**A:**
+
+> Standard shipping (SwiftLine Logistics, 3-5 business days) costs ₹450 [shipping.md#1]. Standard and Local shipping are free when the order subtotal is ₹25,000 or more [shipping.md#1]. Express is always charged, regardless of order value [shipping.md#1].
+> Sources: shipping.md#1
+
+**Q:** what about for bulk?
+
+**A:**
+
+> not in the documents
+> Sources: none (not in the documents)
+
+### Break it 5
+
+**Q:** How good is your retrieval, as a number?
+
+**A:**
+
+````text
+Retrieval on 27 policy questions (top 4, all-MiniLM-L6-v2, fixed 500-token chunks):
+  hit@1 = 21/27 = 0.78
+  recall@4 = 25/27 = 0.93
+  MRR@4 = 0.85
+````
+
+<details>
+<summary>Per question (27 policy questions, top 4)</summary>
+
+````text
+rank 1  How long do customers have to return opened items now?
+        expected ['returns-update-2026.md#1'] | got returns-update-2026.md#1(0.63), returns-update-2026.md#2(0.55), returns.md#1(0.52), returns.md#2(0.47)
+rank 1  Do returns need an authorisation number before goods are sent back?
+        expected ['returns.md#1', 'returns.md#2'] | got returns.md#2(0.56), returns-update-2026.md#2(0.45), returns-update-2026.md#1(0.43), returns.md#1(0.42)
+rank 1  Which items cannot be returned at all?
+        expected ['returns.md#1'] | got returns.md#1(0.54), returns-update-2026.md#2(0.53), returns.md#2(0.50), returns-update-2026.md#1(0.50)
+rank 1  What is the warranty period on pumps?
+        expected ['warranty.md#1'] | got warranty.md#1(0.52), quotes-and-price-errors.md#1(0.33), damaged-or-incorrect-shipments.md#1(0.32), returns.md#1(0.30)
+rank 1  Are grinding discs covered by the warranty?
+        expected ['warranty.md#1'] | got warranty.md#1(0.42), damaged-or-incorrect-shipments.md#1(0.35), warranty.md#2(0.33), returns-update-2026.md#1(0.28)
+rank 1  How much does Express shipping cost?
+        expected ['shipping.md#1'] | got shipping.md#1(0.52), shipping.md#2(0.42), damaged-or-incorrect-shipments.md#2(0.41), hazardous-goods.md#1(0.31)
+rank 1  When is Freight shipping used?
+        expected ['shipping.md#1', 'shipping.md#2'] | got shipping.md#2(0.47), shipping.md#1(0.46), hazardous-goods.md#2(0.39), hazardous-goods.md#1(0.38)
+MISS    What is the order cut-off time for same-day processing?
+        expected ['shipping.md#1'] | got shipping.md#2(0.46), delivery-delays.md#1(0.44), order-changes-and-cancellations.md#1(0.38), credit-terms.md#2(0.33)
+rank 1  Can solvent degreasers be sent by NorthStar Express?
+        expected ['hazardous-goods.md#1'] | got hazardous-goods.md#1(0.38), shipping.md#1(0.32), returns.md#1(0.27), damaged-or-incorrect-shipments.md#2(0.24)
+rank 2  What is the per-shipment limit for flammable aerosols?
+        expected ['hazardous-goods.md#1'] | got hazardous-goods.md#2(0.49), hazardous-goods.md#1(0.44), shipping.md#2(0.33), returns-update-2026.md#1(0.33)
+rank 1  How soon must a leaking hazardous package be reported?
+        expected ['hazardous-goods.md#2'] | got hazardous-goods.md#2(0.54), damaged-or-incorrect-shipments.md#1(0.51), damaged-or-incorrect-shipments.md#2(0.45), delivery-delays.md#1(0.44)
+rank 1  What discount applies to 600 units of one SKU?
+        expected ['bulk-pricing.md#1'] | got bulk-pricing.md#1(0.55), bulk-pricing.md#2(0.53), quotes-and-price-errors.md#1(0.37), shipping.md#2(0.33)
+rank 2  Can quantities of different SKUs be combined to reach a discount tier?
+        expected ['bulk-pricing.md#1'] | got bulk-pricing.md#2(0.59), bulk-pricing.md#1(0.55), credit-terms.md#1(0.32), quotes-and-price-errors.md#1(0.27)
+rank 1  What is the credit limit for Gold accounts?
+        expected ['credit-terms.md#1'] | got credit-terms.md#1(0.48), delivery-delays.md#2(0.27), credit-terms.md#2(0.26), warranty.md#2(0.18)
+rank 1  What interest is charged on overdue invoices?
+        expected ['credit-terms.md#2'] | got credit-terms.md#2(0.62), quotes-and-price-errors.md#2(0.46), quotes-and-price-errors.md#1(0.34), bulk-pricing.md#1(0.32)
+rank 1  What payment terms do new customers get for their first orders?
+        expected ['credit-terms.md#1', 'credit-terms.md#2'] | got credit-terms.md#2(0.45), shipping.md#2(0.40), credit-terms.md#1(0.38), returns.md#2(0.36)
+rank 1  Who approves a refund above 50,000 rupees?
+        expected ['refunds-and-approvals.md#1', 'refunds-and-approvals.md#2'] | got refunds-and-approvals.md#1(0.58), delivery-delays.md#2(0.43), refunds-and-approvals.md#2(0.41), returns.md#3(0.41)
+rank 2  Can a refund be paid to a third-party account?
+        expected ['refunds-and-approvals.md#1'] | got refunds-and-approvals.md#2(0.44), refunds-and-approvals.md#1(0.38), returns-update-2026.md#2(0.36), returns.md#2(0.35)
+rank 1  Can an order be cancelled after it has shipped?
+        expected ['order-changes-and-cancellations.md#1', 'order-changes-and-cancellations.md#2'] | got order-changes-and-cancellations.md#1(0.54), delivery-delays.md#1(0.46), order-changes-and-cancellations.md#2(0.42), delivery-delays.md#2(0.41)
+rank 2  Is there a fee to cancel a Freight order after pickup is booked?
+        expected ['order-changes-and-cancellations.md#1'] | got order-changes-and-cancellations.md#2(0.55), order-changes-and-cancellations.md#1(0.42), shipping.md#2(0.41), delivery-delays.md#2(0.38)
+rank 1  What compensation does a customer get when an order is more than 5 days late?
+        expected ['delivery-delays.md#1'] | got delivery-delays.md#1(0.62), delivery-delays.md#2(0.54), quotes-and-price-errors.md#2(0.52), credit-terms.md#2(0.46)
+rank 1  Can a customer cancel order lines that are more than 10 days late?
+        expected ['delivery-delays.md#1'] | got delivery-delays.md#1(0.52), delivery-delays.md#2(0.47), order-changes-and-cancellations.md#1(0.45), credit-terms.md#2(0.40)
+rank 1  How quickly must damaged goods be reported?
+        expected ['damaged-or-incorrect-shipments.md#1', 'damaged-or-incorrect-shipments.md#2'] | got damaged-or-incorrect-shipments.md#1(0.55), warranty.md#2(0.53), hazardous-goods.md#2(0.48), damaged-or-incorrect-shipments.md#2(0.47)
+rank 1  How are replacements for damaged goods shipped?
+        expected ['damaged-or-incorrect-shipments.md#1', 'damaged-or-incorrect-shipments.md#2'] | got damaged-or-incorrect-shipments.md#2(0.61), damaged-or-incorrect-shipments.md#1(0.48), hazardous-goods.md#2(0.45), warranty.md#2(0.43)
+rank 1  How long is a written quote valid?
+        expected ['quotes-and-price-errors.md#1'] | got quotes-and-price-errors.md#1(0.27), quotes-and-price-errors.md#2(0.20), shipping.md#2(0.17), warranty.md#1(0.17)
+MISS    What happens when a customer was overcharged on an invoice?
+        expected ['quotes-and-price-errors.md#1'] | got quotes-and-price-errors.md#2(0.59), credit-terms.md#2(0.59), damaged-or-incorrect-shipments.md#2(0.42), warranty.md#2(0.42)
+rank 1  How long does a customer have to raise a pricing dispute?
+        expected ['quotes-and-price-errors.md#2'] | got quotes-and-price-errors.md#2(0.74), quotes-and-price-errors.md#1(0.50), bulk-pricing.md#2(0.47), bulk-pricing.md#1(0.44)
+````
+
+</details>

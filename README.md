@@ -33,6 +33,8 @@ copy .env.example .env      # then fill in your keys
 | `DESK_HISTORY_TOKEN_LIMIT` | no | `8000` | Chat: drop the oldest exchanges past this many tokens |
 | `DESK_PIN_FIRST` | no | `true` | Chat: keep the first exchange when the window slides |
 | `DESK_SESSIONS_DIR` | no | `sessions` | Chat: folder for `/save` and `/load` |
+| `DESK_RAG_DIR` | no | `.rag` | Local vector index built by `desk ingest` |
+| `DESK_RAG_TOP_K` | no | `4` | Policy excerpts retrieved per question |
 
 ## Challenge 1: One call
 
@@ -198,11 +200,62 @@ Design notes:
   the email has no SKU; `catalog_sku` records which product the customer meant, for reference only.
 - `results/` is regenerated on every run and is gitignored.
 
+## Challenge 4: Naive RAG
+
+```powershell
+desk ingest                                            # chunk + embed + index data/policies (safe to re-run)
+desk ask "Who must approve a refund of Rs 20,000?" --debug
+```
+
+```
+[retrieved 4 excerpt(s) for: 'Who must approve a refund of Rs 20,000?']
+  1. refunds-and-approvals.md#1               score 0.612  # Refunds and Approvals ...
+  2. refunds-and-approvals.md#2               score 0.504  the agent must decline and escalate ...
+  ...
+The Customer Operations Manager must approve a refund of ₹20,000, because it falls above ₹5,000 and up to
+₹50,000 [refunds-and-approvals.md#1]. ...
+Sources: refunds-and-approvals.md#1
+```
+
+`desk ask` and `desk chat` now answer from the policy documents. `--no-rag` gives the earlier plain call,
+`--top-k N` changes the number of excerpts, and `--debug` prints the retrieved excerpts with their scores.
+
+### How it works
+
+| Step | Implementation |
+|---|---|
+| Chunk | Fixed-size windows of about 500 tokens with 50 tokens of overlap (estimated at 4 characters per token), cut at word boundaries. IDs are `file#n`, e.g. `returns.md#3` |
+| Embed | `all-MiniLM-L6-v2`, run locally with ONNX (384 dimensions). Neither cloud account allows an embedding model (Bedrock embedding models are denied; the Azure resource has no embeddings deployment), so it runs on the machine with no GPU and no cost |
+| Store | Chroma, persisted in `.rag/` (gitignored), cosine distance |
+| Retrieve | Embed the question, take the top 4 chunks by cosine similarity |
+| Answer | Sonnet 5.5 gets the excerpts, each labelled with its ID, and must answer only from them, cite every claim as `[file#n]`, or reply exactly `not in the documents` |
+| Check | Cited IDs are listed under `Sources:`; a citation that was not among the retrieved excerpts is flagged |
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| `desk ingest`: split `policies/` into ~500-token chunks with 50 overlap, embed, store in a vector DB | [`desk/rag.py`](desk/rag.py) `chunk_text`, `PolicyIndex.ingest`; Chroma | `test_chunks_are_about_500_tokens_with_overlap_and_cover_the_text`, `test_ingest_command_reports_and_is_idempotent` |
+| `desk ask`: embed the question, fetch the top 4, answer only from that context | [`desk/cli.py`](desk/cli.py) `run_ask`, [`desk/prompts.py`](desk/prompts.py) `RAG_SYSTEM_PROMPT` | `test_ask_answers_from_the_top_excerpts_with_citations`, `test_search_returns_the_most_similar_chunks_first` |
+| Every claim carries a citation such as `[returns.md#3]` | Chunk IDs are the citation format; prompt rule; `Sources:` line | `test_ask_answers_from_the_top_excerpts_with_citations`, `test_cited_ids_are_parsed_from_the_answer`, `test_citation_of_an_excerpt_that_was_not_retrieved_is_flagged` |
+| Out of scope -> "not in the documents" | Prompt rule; `Sources: none (not in the documents)` | `test_out_of_scope_answer_has_no_sources` |
+| Ingest is idempotent | Upsert by chunk ID; unchanged chunks skipped by content hash; chunks of edited or deleted files removed | `test_ingest_twice_creates_no_duplicates`, `test_ingest_updates_edited_files_and_removes_deleted_ones` |
+| Stretch: `--debug` prints retrieved chunks and similarity scores | `Retrieval.retrieve` in [`desk/cli.py`](desk/cli.py) | `test_debug_prints_retrieved_excerpts_and_scores` |
+
+Design notes:
+
+- **Naive on purpose.** No metadata filtering, no keyword search, no reranking, no query rewriting. Challenge 5
+  measures retrieval and adds those one at a time.
+- **RAG in chat** retrieves with the latest message only. The excerpts go into that turn's request; the saved
+  history keeps the user's own words, so earlier excerpts are not resent every turn.
+- `ingest` needs no model settings or credentials, because embeddings are local. The Challenge 1 and 2 tests
+  run with `--no-rag`, so they still test those behaviours exactly.
+
 ## Project layout
 
 ```
 desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
-                 OrderRequest schema, extraction, evaluation)
+                 OrderRequest schema, extraction, evaluation, policy retrieval)
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)
 seed/            seed generator and answer keys (answer keys are never given to Desk)

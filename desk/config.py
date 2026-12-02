@@ -47,6 +47,18 @@ def _flag(name, default):
     raise ConfigError(f"{name} must be true or false, got {raw!r}")
 
 
+def rag_dir():
+    """Folder of the local vector index (Challenge 4). Needs no model settings."""
+    return os.getenv("DESK_RAG_DIR") or ".rag"
+
+
+def rag_top_k():
+    k = _number("DESK_RAG_TOP_K", 4, int)
+    if k < 1:
+        raise ConfigError("DESK_RAG_TOP_K must be at least 1")
+    return k
+
+
 def load_settings(model_override=None, max_tokens_override=None, history_limit_override=None):
     """Build Settings from env vars. The model comes from --model, DESK_MODEL or BEDROCK_MODEL_ID."""
     model = model_override or os.getenv("DESK_MODEL") or os.getenv("BEDROCK_MODEL_ID")
