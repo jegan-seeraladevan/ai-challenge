@@ -186,7 +186,7 @@ def test_track_shipment_through_the_carrier_glue(tmp_path):
 def test_agent_command_prints_trace_and_summary(env, capsys):
     fake = FakeBedrock([use("1", "draft_email", {"to": "a@b.example", "subject": "Hi", "body": "Hello"})],
                        [text("Drafted one email.")])
-    code = main(["agent", "Draft a hello email", "--outbox", "box"], sleep=lambda s: None,
+    code = main(["agent", "Draft a hello email", "--outbox", "box", "--local-tools"], sleep=lambda s: None,
                 llm_factory=lambda s, fault: BedrockLLM(s, client=fake, fault=fault), toolbox_factory=lambda: toolbox(env))
     captured = capsys.readouterr()
     assert code == 0 and "Drafted one email." in captured.out

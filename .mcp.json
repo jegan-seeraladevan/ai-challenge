@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "meridian-ops": {
+      "type": "stdio",
+      "command": ".venv/Scripts/python.exe",
+      "args": ["-m", "desk.mcp_server", "--transport", "stdio"]
+    }
+  }
+}

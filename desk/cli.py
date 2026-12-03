@@ -10,6 +10,10 @@
     desk ask --tools      Challenge 6: one round of tool calling (orders, catalog, stock, calculator, policies).
     desk tool-selection   Challenge 6 stretch: does the model pick the right tool? (--degrade TOOL to compare)
     desk agent "task"     Challenge 7: the agent loop - tools until done, with step / token / cost / time limits.
+                          Challenge 8: tools are discovered from the MCP servers in mcp_servers.json.
+    desk mcp-server       Challenge 8: run the meridian-ops MCP server (stdio or Streamable HTTP with tokens).
+    desk mcp-tools        Challenge 8: list the tools, resources and prompts the configured MCP servers offer.
+    desk mcp-lb           Challenge 8 stretch: round-robin load balancer in front of several HTTP servers.
     desk extract          Challenge 3: structured OrderRequest from every email -> results.jsonl / needs_review.jsonl.
     desk eval-extract     Challenge 3: field-level accuracy against the hand labels, plus the SKU check.
 
@@ -182,7 +186,23 @@ def build_parser():
     ag.add_argument("--timeout", type=float, default=b.timeout_seconds, help=f"wall-clock seconds (default {b.timeout_seconds:.0f})")
     ag.add_argument("--todo", action="store_true", help="give the agent an update_todo tool and ask it to plan first")
     ag.add_argument("--outbox", default="outbox", help="folder for draft emails (default: outbox)")
+    ag.add_argument("--mcp-config", default="mcp_servers.json", help="MCP servers to discover tools from")
+    ag.add_argument("--local-tools", action="store_true",
+                    help="use the built-in Challenge 7 tools instead of MCP servers")
     _add_common_options(ag)
+
+    ms = sub.add_parser("mcp-server", help="run the meridian-ops MCP server")
+    ms.add_argument("--transport", choices=["stdio", "http"], default="stdio")
+    ms.add_argument("--host", default="127.0.0.1")
+    ms.add_argument("--port", type=int, default=8765)
+
+    mt = sub.add_parser("mcp-tools", help="list what the configured MCP servers offer")
+    mt.add_argument("--mcp-config", default="mcp_servers.json", help="MCP servers to connect to")
+    mt.add_argument("--transcript", metavar="FILE", help="also append everything printed to FILE (UTF-8)")
+
+    lb = sub.add_parser("mcp-lb", help="round-robin load balancer for MCP Streamable HTTP servers")
+    lb.add_argument("--port", type=int, default=8770)
+    lb.add_argument("--upstream", action="append", required=True, help="an upstream base URL; repeat for each")
     return parser
 
 
@@ -299,8 +319,14 @@ def _print_sources(text, hits, console):
             console.err(f"[warning: {c} is cited but was not among the retrieved excerpts]")
 
 
+def _default_mcp_toolbox(servers):
+    from desk.mcp_client import MCPToolBox
+    return MCPToolBox(servers)
+
+
 def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, index_factory=_default_index,
-         pipeline_factory=_default_pipeline, judge_factory=_default_judge, toolbox_factory=_default_toolbox):
+         pipeline_factory=_default_pipeline, judge_factory=_default_judge, toolbox_factory=_default_toolbox,
+         mcp_factory=_default_mcp_toolbox):
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # answers may contain ₹ etc.
@@ -308,13 +334,23 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
             pass
     _load_env()
     args = build_parser().parse_args(argv)
-    console = Console(args.transcript)
+    console = Console(getattr(args, "transcript", None))
     shown = " ".join(shlex.quote(a) for a in (argv if argv is not None else sys.argv[1:]))
     console.log(f"\n# {datetime.now().isoformat(timespec='seconds')}\n$ desk {shown}")
     if args.command == "eval-extract":  # reads files only: needs no model settings
         return run_eval(args, console)
     if args.command == "ingest":  # local embeddings only: needs no model settings
         return run_ingest(args, console, index_factory)
+    if args.command == "mcp-server":
+        from desk.mcp_server import main as serve
+        serve(["--transport", args.transport, "--host", args.host, "--port", str(args.port)])
+        return 0
+    if args.command == "mcp-lb":
+        from desk.loadbalancer import serve as serve_lb
+        serve_lb(args.upstream, args.port)
+        return 0
+    if args.command == "mcp-tools":
+        return run_mcp_tools(args, console, mcp_factory)
 
     try:
         settings = load_settings(args.model, args.max_tokens, getattr(args, "history_limit", None))
@@ -336,8 +372,10 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         return run_tools(args, llm, settings, console, on_retry, sleep, toolbox_factory())
     if args.command == "tool-selection":
         return run_tool_selection(args, llm, console, sleep, toolbox_factory())
-    if args.command == "agent":
+    if args.command == "agent" and args.local_tools:
         return run_agent(args, llm, settings, console, on_retry, sleep, toolbox_factory())
+    if args.command == "agent":
+        return run_mcp_agent(args, llm, settings, console, on_retry, sleep, mcp_factory)
     if args.command == "ask":
         return run_ask(args, llm, settings, console, on_retry, sleep, retrieval)
     if args.command == "extract":
@@ -347,15 +385,64 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     return run_chat(args, llm, settings, console, on_retry, sleep, input_fn, retrieval)
 
 
+# --- Challenge 8 ----------------------------------------------------------------------------------
+def _open_mcp(args, console, mcp_factory):
+    from desk.mcp_client import MCPConfigError, load_config as load_mcp_config
+    try:
+        toolbox = mcp_factory(load_mcp_config(args.mcp_config))
+        toolbox.open()
+    except MCPConfigError as exc:
+        console.err(f"Configuration error: {exc}")
+        return None
+    return toolbox
+
+
+def run_mcp_tools(args, console, mcp_factory):
+    toolbox = _open_mcp(args, console, mcp_factory)
+    if toolbox is None:
+        return 2
+    try:
+        for server, info in toolbox.server_info.items():
+            console.out(f"{server}: {info['name']} | protocol {info['protocol']} | {info['tools']} tool(s)")
+            for shown, (srv, tool) in toolbox.tools.items():
+                if srv == server:
+                    d = next(x for x in toolbox.definitions() if x["name"] == shown)
+                    console.out(f"  tool      {shown:<18} {d['description'][:90]}")
+            try:
+                for r in toolbox.list_resources(server):
+                    console.out(f"  resource  {r.uri}  ({r.title or r.name})")
+            except Exception:
+                pass
+        defs = json.dumps(toolbox.definitions(), ensure_ascii=False)
+        console.out(f"\n{len(toolbox.tools)} tool(s) in total; their definitions are {len(defs):,} characters "
+                    f"(~{len(defs) // 4:,} tokens) sent with every model call.")
+    finally:
+        toolbox.close()
+    return 0
+
+
+def run_mcp_agent(args, llm, settings, console, on_retry, sleep, mcp_factory):
+    toolbox = _open_mcp(args, console, mcp_factory)
+    if toolbox is None:
+        return 2
+    try:
+        servers = ", ".join(f"{n} ({i['tools']} tools, {i['protocol']})" for n, i in toolbox.server_info.items())
+        console.out(f"MCP servers: {servers}")
+        return run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=True)
+    finally:
+        toolbox.close()
+
+
 # --- Challenge 7 ----------------------------------------------------------------------------------
-def run_agent(args, llm, settings, console, on_retry, sleep, toolbox):
+def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=False):
     budget = Budget(args.max_steps, args.max_run_tokens, args.max_cost, args.timeout)
     if min(budget.max_steps, budget.max_tokens) < 1 or budget.max_cost <= 0 or budget.timeout_seconds <= 0:
         console.err("Configuration error: limits must be positive")
         return 2
-    from desk.carriers import MockSwiftLineServer, SwiftLineClient  # GLUE (Break-it: third-party capability)
-    carrier = SwiftLineClient(MockSwiftLineServer(toolbox.db_path), os.getenv("SWIFTLINE_API_KEY", "test-key"))
-    toolbox.add_agent_tools(outbox=args.outbox, todo=args.todo, carrier=carrier)
+    if not prepared:  # Challenge 7: built-in tools
+        from desk.carriers import MockSwiftLineServer, SwiftLineClient  # GLUE (Break-it: third-party capability)
+        carrier = SwiftLineClient(MockSwiftLineServer(toolbox.db_path), os.getenv("SWIFTLINE_API_KEY", "test-key"))
+        toolbox.add_agent_tools(outbox=args.outbox, todo=args.todo, carrier=carrier)
     console.out(f"Agent | model: {settings.model} | tools: {', '.join(toolbox.tools)}")
     console.out(f"Limits: {budget.max_steps} steps, {budget.max_tokens:,} tokens, ${budget.max_cost:.2f}, "
                 f"{budget.timeout_seconds:.0f}s\n")

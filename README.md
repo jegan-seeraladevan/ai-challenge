@@ -539,6 +539,100 @@ Observations from the live runs:
 - **Citation IDs leak into customer emails.** The drafts quote `[delivery-delays.md#4]`. That is right for an
   internal answer, but not for a customer-facing email.
 
+## Challenge 8: MCP
+
+```powershell
+desk mcp-server --transport stdio                 # meridian-ops for local clients (no auth on a local pipe)
+desk mcp-server --transport http --port 8765      # stateless Streamable HTTP, bearer tokens from .env
+desk mcp-tools                                    # what the servers in mcp_servers.json offer
+desk agent "..."                                  # the Ch 7 agent, now with tools discovered over MCP
+desk mcp-lb --port 8770 --upstream http://127.0.0.1:8765 --upstream http://127.0.0.1:8766
+```
+
+Built on the official MCP Python SDK 2.3 (`MCPServer`, `Client`), protocol revision **2026-07-28**. That
+revision is stateless: no `initialize` handshake and no session ID; each request carries its own protocol version
+and the client discovers the server with `server/discover`.
+
+### The server: meridian-ops ([`desk/mcp_server.py`](desk/mcp_server.py))
+
+| Kind | What | Scope (HTTP) |
+|---|---|---|
+| Tools, read-only (`readOnlyHint`) | `get_order`, `find_orders`, `search_catalog`, `check_stock`, `calculate`, `search_policies`, `track_shipment` | `orders:read` |
+| Tool, write (`readOnlyHint: false`, `destructiveHint: false`) | `draft_email`: saves a draft, sends nothing | `orders:write` |
+| Resources | the 12 policy documents, `policy://<file>.md` | `orders:read` |
+| Prompt | `delay-apology(order_id)`: instructions plus the order's facts | `orders:read` |
+
+- Every tool also returns **structured content**, with an `outputSchema`.
+- A tool error such as an unknown order becomes an MCP error result with the message, for example
+  `not_found: no order MS-99999`.
+- The tools reuse the Challenge 6-7 implementations, so behaviour is identical whichever client calls them.
+
+**Auth on HTTP:** bearer tokens from `.env`:
+
+- `DESK_MCP_READ_TOKEN` has `orders:read`; `DESK_MCP_WRITE_TOKEN` has `orders:read` and `orders:write`.
+- No token or an unknown token gets **401** with `WWW-Authenticate: Bearer ...` (SDK `TokenVerifier`).
+- Scope is checked **per tool** inside the server, because the SDK has no per-tool scopes.
+- stdio has no auth, because a local pipe is a trusted channel.
+
+### Desk as an MCP client ([`desk/mcp_client.py`](desk/mcp_client.py))
+
+[`mcp_servers.json`](mcp_servers.json) lists the servers:
+
+- `meridian-ops` over stdio;
+- `fetch`, the official third-party server from PyPI, over stdio.
+
+[`mcp_servers.http.json`](mcp_servers.http.json) points `meridian-ops` at the HTTP server instead; its token is
+read from the environment variable named in `token_env` and is never written in the file.
+
+`MCPToolBox` connects to every server, discovers their tools (prefixing names only when two servers clash), and
+offers the same `definitions()` / `run()` interface as the old `ToolBox`. **The agent loop is unchanged; it has no
+business tools of its own.** `--local-tools` brings back the Challenge 7 behaviour.
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| MCP server `meridian-ops` with tools (orders, catalog, stock), resources (policy documents) and one prompt (`delay-apology`) | [`desk/mcp_server.py`](desk/mcp_server.py) | `test_server_offers_tools_with_annotations_resources_and_a_prompt`, `test_tools_resources_and_prompt_return_real_data` |
+| Over stdio locally and over Streamable HTTP, spec 2026-07-28 (stateless) | `--transport stdio` / `http` (`stateless_http`, `json_response`) | `test_stdio_server_from_the_config_file` (protocol `2026-07-28`); HTTP tests below |
+| Auth on HTTP, read and write scopes per tool | `StaticTokenVerifier` + `require(scope)` in each tool | `test_unauthenticated_http_request_is_rejected`, `test_read_token_can_read_but_cannot_call_the_write_tool` |
+| The Ch 7 agent becomes an MCP client that discovers tools from a config file | `MCPToolBox`, `mcp_servers.json`, `desk agent` | `test_agent_runs_only_on_discovered_mcp_tools`, `test_config_is_validated`, `test_clashing_tool_names_get_a_server_prefix` |
+| Connect one third-party server (filesystem or fetch) | `fetch` (`mcp-server-fetch`) in `mcp_servers.json` | live run below |
+| Test with MCP Inspector and one off-the-shelf client | MCP Inspector (`npx @modelcontextprotocol/inspector --cli`) over stdio and HTTP: verified. Claude Code via [`.mcp.json`](.mcp.json): registered and enabled, but a call from Claude Code was **not verified** (that check was skipped) | results below |
+| Done: the agent contains zero hard-coded business tools | `desk agent` gets every tool from MCP; the built-in toolbox is not touched | `test_agent_runs_only_on_discovered_mcp_tools` fails if the built-in toolbox is used |
+| Done: the same server works from the agent and from an off-the-shelf client | The same `desk.mcp_server` command served Desk's agent and MCP Inspector (a separate, off-the-shelf MCP client) | live checks below; Claude Code not verified |
+| Done: an unauthenticated HTTP request is rejected; a read-scoped token cannot call a write tool | 401 / "requires scope orders:write" | tests above and MCP Inspector below |
+| Stretch: tool annotations and structured tool outputs | `ToolAnnotations`, `structured_output=True` | `test_server_offers_tools_with_annotations_resources_and_a_prompt` |
+| Stretch: two server instances behind a round-robin load balancer | [`desk/loadbalancer.py`](desk/loadbalancer.py), `desk mcp-lb` | `test_stateless_server_works_behind_a_round_robin_load_balancer`; live run below |
+
+### Live checks
+
+**MCP Inspector, over stdio** (`--cli`, the server launched by Inspector):
+
+- `tools/list`: 8 tools with descriptions, input and output schemas, and `readOnlyHint` annotations.
+- `tools/call get_order MS10422`: `structuredContent.status = "delivered"`.
+- `resources/list`: the 12 `policy://` documents.
+- `prompts/get delay-apology`: the instructions with the order's facts.
+
+**MCP Inspector, over HTTP:**
+
+| Request | Result |
+|---|---|
+| No token | Rejected with 401 (Inspector asked to start an OAuth login) |
+| Read token, `tools/list` | 8 tools |
+| Read token, `draft_email` | `isError: true`, "this tool requires scope orders:write; your token has: orders:read" |
+| Write token, `draft_email` | Draft saved, `"sent": false` |
+
+**Desk's agent on MCP only:**
+
+- Task: "Fetch https://example.com and tell me the page's main heading. Then tell me the status of order MS-10249 and whether its backordered item is back in stock."
+- Discovered tools: `meridian-ops` 8 + `fetch` 1, both on protocol 2026-07-28.
+- Calls: `fetch` and `get_order` in one step, then `check_stock`.
+- Answer: "Example Domain"; delayed 38 days; MS-FIT-0546 back in stock (253). 3 steps, $0.03.
+
+**Load balancer:** one client, two instances behind `desk mcp-lb`. 9 requests (discovery, the tool list,
+7 tool calls) were split **5 / 4** between the instances, and every call succeeded. Consecutive requests landing
+on different servers is fine because nothing is kept between requests.
+
 ## Project layout
 
 ```
@@ -546,6 +640,8 @@ desk/            the Desk package (CLI, config, model client, retry, usage foote
                  OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline,
                  tools and one-round tool calling, the agent loop)
 retrieval.json   the retrieval pipeline chosen by the ablation (used by ask/chat)
+mcp_servers.json MCP servers the agent discovers tools from (mcp_servers.http.json: meridian-ops over HTTP)
+.mcp.json        registers meridian-ops with Claude Code (an off-the-shelf MCP client)
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)
 seed/            seed generator and answer keys (answer keys are never given to Desk)

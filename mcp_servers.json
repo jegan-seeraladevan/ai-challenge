@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "meridian-ops": {
+      "transport": "stdio",
+      "command": "{python}",
+      "args": ["-m", "desk.mcp_server", "--transport", "stdio"]
+    },
+    "fetch": {
+      "transport": "stdio",
+      "command": "{python}",
+      "args": ["-m", "mcp_server_fetch"]
+    }
+  }
+}

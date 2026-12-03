@@ -69,6 +69,7 @@ class AgentRun:
     cost: float = 0.0
     seconds: float = 0.0
     trace_path: str | None = None
+    messages: list = field(default_factory=list, repr=False)  # the full history, for follow-up questions
 
     @property
     def tool_calls(self):
@@ -197,6 +198,7 @@ class Agent:
             self._record(run, Step(len(run.steps) + 1, [], tin, tout, latency, run.cost, "(final report, tools off)"))
 
         run.seconds = self.clock() - started
+        run.messages = messages
         self._save_trace(run)
         return run
 
@@ -212,7 +214,7 @@ class Agent:
         path = self.trace_dir / f"agent-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.jsonl"
         with path.open("w", encoding="utf-8") as f:
             f.write(json.dumps({"task": run.task, "model": self.settings.model, "budget": asdict(self.budget)}) + "\n")
-            for s in run.steps:
+            for s in run.steps:  # (the full message history is kept on the run object, not in the trace)
                 f.write(json.dumps(asdict(s), ensure_ascii=False) + "\n")
             f.write(json.dumps({"stop_reason": run.stop_reason, "answer": run.answer, "steps": len(run.steps),
                                 "tool_calls": run.tool_calls, "input_tokens": run.input_tokens,

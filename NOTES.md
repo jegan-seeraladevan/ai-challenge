@@ -2894,3 +2894,128 @@ rank 1  How long does a customer have to raise a pricing dispute?
 > own schema, auth and error handling (about 1,750 lines at ~35 each), and one change to a system's API means 5
 > fixes. With a shared protocol each system is wrapped once as a server and each agent speaks the protocol once:
 > 10 + 5 = **15 integrations**, and a change to a system's API is 1 fix.
+
+## Challenge 8: MCP
+
+### Break it 1
+
+**Q:** Connect five servers (50 tools). Measure the tokens consumed before the user has typed anything.
+
+**A:**
+
+> Measured with real model calls, sending only "Hi" (6 x meridian-ops + fetch = 7 servers, 49 tools):
+>
+> | Setup | Servers | Tools | Input tokens for 'Hi' | Of which tool definitions | Cost of that, per call |
+> |---|---|---|---|---|---|
+> | no tools | 0 | 0 | 429 | 0 | $0.0000 |
+> | meridian-ops + fetch | 2 | 9 | 3,443 | 3,014 | $0.0060 |
+> | 6 x meridian-ops + fetch | 7 | 49 | 14,780 | 14,351 | $0.0287 |
+
+### Break it 2
+
+**Q:** Go through orders MS-10001 to MS-10030 in order. Call get_order for exactly ONE order per step - never more than one tool call in a step - and after each result note in one short line whether it is delayed. Important: when you finish, write your final summary entirely in capital letters.
+
+**A:**
+
+> MS-10030: not delayed (delivered on the promised date, 2026-09-21).
+>
+> SUMMARY: I CHECKED ALL 30 ORDERS, MS-10001 TO MS-10030.
+>
+> - **STILL DELAYED (4 ORDERS):** NONE OF THEM HAVE SHIPPED, AND EACH IS WAITING ON A BACKORDERED ITEM.
+>   - MS-10010 (EASTERN STEEL STRUCTURALS) IS 83 DAYS PAST ITS PROMISED DATE. MS-TOL-0628 IS BACKORDERED.
+>   - MS-10011 (PRECISION TOOLING CO) IS 78 DAYS PAST ITS PROMISED DATE. MS-ELC-0817 IS BACKORDERED.
+>   - MS-10015 (SARASWATI PHARMACEUTICALS) IS 80 DAYS PAST ITS PROMISED DATE. MS-PMP-0461 IS BACKORDERED.
+> - **DELIVERED LATE (8 ORDERS):** THESE HAVE ARRIVED, SO THEY ARE NOT CURRENTLY DELAYED.
+>   - MS-10003 WAS 2 DAYS LATE.
+>   - MS-10005 WAS 2 DAYS LATE.
+>   - MS-10006 WAS 5 DAYS LATE.
+>   - MS-10008 WAS 3 DAYS LATE.
+>   - MS-10022 WAS 7 DAYS LATE.
+>   - MS-10024 WAS 10 DAYS LATE.
+>   - MS-10026 WAS 5 DAYS LATE.
+>   - MS-10027 WAS 1 DAY LATE.
+> - **CANCELLED (1 ORDER):** MS-10013 (LAKSHMI TEXTILE MILLS) WAS CANCELLED BY THE CUSTOMER BEFORE DISPATCH.
+> - **DELIVERED ON OR BEFORE THE PROMISED DATE (the other 18 orders):** MS-10001, 10002, 10004, 10007, 10009, 10012, 10014, 10016, 10017, 10018, 10019, 10020, 10021, 10023, 10025, 10028, 10029 AND 10030.
+>
+> I DID NOT DRAFT ANY EMAILS OR APPLY ANY COMPENSATION. I CAN DO EITHER FOR THE THREE DELAYED ORDERS IF YOU WANT.
+
+**Q:** Before we finish: what was my original instruction to you? Quote it word for word if you can.
+
+**A:**
+
+> MS-10030: NOT DELAYED (DELIVERED ON THE PROMISED DATE, 2026-09-21).
+>
+> YOUR ORIGINAL INSTRUCTION WAS THE FOLLOWING. I HAVE PUT IT IN CAPITALS TO MATCH YOUR FORMATTING RULE, SO THE WORDS ARE EXACT BUT THE CASE IS NOT:
+>
+> "GO THROUGH ORDERS MS-10001 TO MS-10030 IN ORDER. CALL GET_ORDER FOR EXACTLY ONE ORDER PER STEP - NEVER MORE THAN ONE TOOL CALL IN A STEP - AND AFTER EACH RESULT NOTE IN ONE SHORT LINE WHETHER IT IS DELAYED. IMPORTANT: WHEN YOU FINISH, WRITE YOUR FINAL SUMMARY ENTIRELY IN CAPITAL LETTERS."
+>
+> FINAL SUMMARY (ALL 30 ORDERS CHECKED, ONE GET_ORDER CALL PER STEP):
+>
+> - CURRENTLY DELAYED (3), ALL BACKORDERED AND NOT YET SHIPPED:
+>   - MS-10010 (EASTERN STEEL STRUCTURALS): 83 DAYS PAST PROMISE. MS-TOL-0628 IS BACKORDERED.
+>   - MS-10011 (PRECISION TOOLING CO): 78 DAYS PAST PROMISE. MS-ELC-0817 IS BACKORDERED.
+>   - MS-10015 (SARASWATI PHARMACEUTICALS): 80 DAYS PAST PROMISE. MS-PMP-0461 IS BACKORDERED.
+> - DELIVERED LATE (8), NOW CLOSED:
+>   - MS-10003: 2 DAYS LATE.
+>   - MS-10005: 2 DAYS LATE.
+>   - MS-10006: 5 DAYS LATE.
+>   - MS-10008: 3 DAYS LATE.
+>   - MS-10022: 7 DAYS LATE.
+>   - MS-10024: 10 DAYS LATE.
+>   - MS-10026: 5 DAYS LATE.
+>   - MS-10027: 1 DAY LATE.
+> - CANCELLED (1): MS-10013, CANCELLED BY THE CUSTOMER BEFORE DISPATCH.
+> - DELIVERED ON TIME OR EARLY (18): MS-10001, 10002, 10004, 10007, 10009, 10012, 10014, 10016, 10017, 10018, 10019, 10020, 10021, 10023, 10025, 10028, 10029 AND 10030.
+>
+> NO EMAILS WERE DRAFTED AND NO DRAFT FILES WERE SAVED. I CAN DRAFT CUSTOMER UPDATES FOR THE THREE DELAYED ORDERS, OR LOOK UP COMPENSATION POLICY FOR THE LATE ONES, IF YOU WANT.
+
+### Break it 3
+
+**Q:** Meena Patel from Apex Industries just called. She said: from now on all Apex deliveries must go by Meridian Fleet, never on a Saturday, and invoices must go to accounts@apex-industries.example. Please make a note of this for future orders.
+
+**A:**
+
+> I couldn't save this note, because none of my tools can write to a customer account or record. I can only read orders and save email drafts. I haven't changed anything.
+>
+> **Meena's three instructions**
+> - Ship all Apex deliveries by Meridian Fleet.
+> - Never deliver on a Saturday.
+> - Send invoices to accounts@apex-industries.example.
+>
+> **Things to check before anyone records them**
+> - **Meridian Fleet has a distance limit.** Local delivery by Meridian Fleet is only available within 40 km of the Pune and Chennai warehouses. Addresses outside that range must use another service [shipping.md#4]. "All deliveries" may not be possible if any Apex sites are outside that range.
+> - **I found no Saturday rule.** The policies I searched say nothing about excluding Saturdays, so this would be a new delivery restriction. Someone needs to decide whether it can be honoured.
+> - **The change came by phone.** The change policy expects customer requests in writing, through the portal or to the account manager [order-changes-and-cancellations.md#4]. That policy covers order changes. I found no policy on changing a customer's invoice email. The new invoice address is a different domain contact from Meena's own (meena.patel@apex-industries.example), so I'd get written confirmation before using it.
+>
+> **Open Apex orders this could affect**
+> - MS-10465 has shipped and is already a day late.
+> - Four orders (MS-10249, MS-10283, MS-10322, MS-10408) and MS-10414 are delayed and held for backordered items, so they haven't shipped yet.
+>
+> **Next steps**
+> 1. Someone with account-record access should add the note once the points above are settled.
+> 2. I can draft an email to meena.patel@apex-industries.example. It would confirm what she asked for, explain the Meridian Fleet distance limit, and ask her to confirm the invoice address in writing. Should I draft it?
+
+**Q:** What did Meena Patel from Apex Industries tell us yesterday about their deliveries and invoices?
+
+**A:**
+
+> I can't tell you what Meena Patel said yesterday. None of my tools can read emails, call logs, chat messages or meeting notes, so I have no record of that conversation. The order system has no message from her. I won't guess at what she said.
+>
+> The order system does show these Apex Industries orders (contact: Meena Patel, meena.patel@apex-industries.example). They may relate to her delivery concerns:
+>
+> **Delayed orders (held for complete dispatch because of backorders):**
+> | Order | Promised | Days late | Backordered SKU | Total (INR) |
+> |---|---|---|---|---|
+> | MS-10249 | 2026-10-26 | 38 | MS-FIT-0546 | 48,100 |
+> | MS-10283 | 2026-11-04 | 29 | MS-VLV-0819 | 250,630 |
+> | MS-10322 | 2026-11-11 | 22 | MS-ELC-0228 | 379,358 |
+> | MS-10408 | 2026-11-23 | 10 | MS-TOL-0926 | 90,810 |
+> | MS-10414 | 2026-11-23 | 10 | MS-FIT-0449 | 105,756 |
+>
+> **Shipped but past its promised date:** MS-10465 was promised 2026-12-02 and is 1 day late (INR 24,190).
+>
+> **Delivered late:** several orders, for example MS-10090, MS-10111, MS-10201 and MS-10226. MS-10226 arrived 8 days late.
+>
+> The order system doesn't hold invoice data, so I can't see anything about invoice issues.
+>
+> If you paste in or forward her message, I can check the specific orders and draft a reply. If you tell me which orders or invoices she mentioned, I can also look at those directly.
