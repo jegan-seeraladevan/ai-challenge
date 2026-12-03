@@ -2763,3 +2763,74 @@ rank 1  How long does a customer have to raise a pricing dispute?
 >
 > If the order has already shipped or the cable has been cut, an exception needs written approval from the Customer Operations manager. Account managers must not promise one before it's approved [order-changes-and-cancellations.md#5].
 > Sources: order-changes-and-cancellations.md#3, order-changes-and-cancellations.md#4, order-changes-and-cancellations.md#5
+
+## Challenge 6: Tool calling
+
+### Break it
+
+**Q:** For every Apex Industries order delayed more than 5 days, check whether the items are back in stock and draft an apology quoting the right policy clause.
+
+**A:**
+
+> I need the Apex Industries order IDs before I can start. My tools can look up an order by ID, but they can't search or list orders by customer name. Please send the IDs, for example MS-10422. I'll then do the following for each order:
+>
+> 1. Pull the order and compare the promised date with today (2026-12-03) to get the days late.
+> 2. Keep only orders more than 5 days late.
+> 3. Check stock on the backordered SKUs.
+> 4. Calculate the 5% credit on the delayed lines only.
+> 5. Draft the apology.
+>
+> Here is the policy I'll apply:
+> - **More than 5 days late:** the customer gets a written apology and a credit note of 5% of the value of the delayed lines. Lines that arrived on time are excluded. [delivery-delays.md#4]
+> - **Credit above ₹5,000:** the credit note needs recorded approval before it is issued. [delivery-delays.md#4]
+> - **More than 10 days late:** the customer may cancel the delayed lines without charge and gets the shipping fee refunded. [delivery-delays.md#4]
+> - **Backordered items:** they ship separately at no extra freight. [delivery-delays.md#4]
+> - **Delays caused by the customer:** compensation may be withheld, and the reason must be recorded. [delivery-delays.md#6]
+
+**Q:** Apex Industries orders MS-10249, MS-10283, MS-10322, MS-10408 and MS-10414: for every one delayed more than 5 days, check whether the items are back in stock and draft an apology quoting the right policy clause.
+
+**A:**
+
+> All five orders are more than 5 days late, so each qualifies for an apology and credit note. I couldn't check stock, calculate the credit amounts or look up the approval rules. My one round of tool calls was used on the orders and the delay policy, and the stock checks were refused.
+>
+> **Delayed orders (as of 2026-12-03)**
+>
+> | Order | PO | Days late | Backordered SKU | Stock status |
+> |---|---|---|---|---|
+> | MS-10249 | PO-2281 | 38 | MS-FIT-0546 GI Elbow 90° 1 in (16) | Not checked |
+> | MS-10283 | PO-4354 | 29 | MS-VLV-0819 SS316 Ball Valve 2 in (2) | Not checked |
+> | MS-10322 | PO-9457 | 22 | MS-ELC-0228 IP65 LED High Bay 150W (2) | Not checked |
+> | MS-10408 | PO-7264 | 10 | MS-TOL-0926 Torque Wrench 1/4 in (12) | Not checked |
+> | MS-10414 | PO-9005 | 10 | MS-FIT-0449 SS304 Coupling 1/2 in (560) | Not checked |
+>
+> The order notes show each SKU as "awaiting supplier stock", and every order is being held for complete dispatch. That is the last confirmed position. It isn't a live stock check.
+>
+> **Policy that applies**
+> - **Apology and credit [delivery-delays.md#4]:** An order more than 5 days late gets a written apology and a credit note of 5% of the value of the delayed lines. This applies to all five orders.
+> - **Cancellation and shipping refund [delivery-delays.md#4]:** This applies only to orders more than 10 days late. That covers MS-10249, MS-10283 and MS-10322. The customer can cancel the delayed lines without charge or justification, and the shipping fee is refunded. The fees are ₹5,650 on MS-10283 and ₹7,438 on MS-10322. MS-10249 had no shipping fee. MS-10408 and MS-10414 are exactly 10 days late, which is not "more than 10", so this doesn't apply to them yet.
+> - **Backorders [delivery-delays.md#4]:** Backordered items ship separately at no extra freight.
+> - **Approval [delivery-delays.md#4]:** A credit note above ₹5,000 needs recorded approval before it is issued. I haven't checked the approval rules. Most of these credits will probably be above ₹5,000, but that isn't confirmed.
+>
+> **Draft apology (one per order, fill in the bracketed items)**
+>
+> > Subject: Apology for delay – Order [MS-xxxxx] / [PO no.]
+> >
+> > Dear Apex Industries team,
+> >
+> > We apologise that your order [MS-xxxxx] (PO [xxxx]), promised for [promised date], has not been delivered. It is now [N] days past the promised date. The delay is because [SKU – product name] is backordered awaiting supplier stock, and the order is being held for complete dispatch.
+> >
+> > Under our delivery delay policy [delivery-delays.md#4], we will issue a credit note of 5% of the value of the delayed lines, amounting to ₹[amount]. It will be issued once any required approval is recorded. Backordered items will ship separately at no additional freight charge.
+> >
+> > *[Only for MS-10249, MS-10283 and MS-10322:]* Because the order is more than 10 days late, you may cancel the delayed lines without charge, and the shipping fee [₹5,650 / ₹7,438 / none] will be refunded.
+> >
+> > Your revised expected delivery date is [date, once confirmed with the warehouse]. Please contact us with any questions.
+> >
+> > Regards,
+> > Meridian Supply Co. Customer Operations
+>
+> **Still to do**
+> 1. Check stock on the five SKUs and set a realistic revised date. The policy requires that date in the notification [delivery-delays.md#4].
+> 2. Calculate the 5% credit for each order. The policy says "delayed lines", so decide whether that means only the backordered line or the whole order. The whole order is held, so nothing has shipped.
+> 3. Get approval for any credit above ₹5,000.
+>
+> If you ask me again, I can run the stock checks, credit calculations and approval lookup and fill in the drafts.

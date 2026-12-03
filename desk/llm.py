@@ -90,6 +90,28 @@ class BedrockLLM:
                       latency_seconds=latency, attempts=attempts,
                       stop_reason=data.get("stop_reason") or "unknown")
 
+    # --- Challenge 6 ------------------------------------------------------------------------------
+    def tool_turn(self, messages, *, system, tools, tool_choice, on_retry=None, sleep=time.sleep):
+        """One request with tool definitions. Returns (response dict, latency seconds, attempts).
+
+        The response's `content` is returned as-is (thinking, text and tool_use blocks), because it must be sent
+        back unchanged together with the tool results."""
+        body = json.loads(self._body(system, messages))
+        body.update(tools=tools, tool_choice=tool_choice)
+        payload = json.dumps(body)
+
+        def one_attempt():
+            if self.fault:
+                self.fault.maybe_fail()
+            start = time.perf_counter()
+            response = self.client.invoke_model(modelId=self.settings.model, contentType="application/json",
+                                                accept="application/json", body=payload)
+            return json.loads(response["body"].read()), time.perf_counter() - start
+
+        (data, latency), attempts = call_with_retry(one_attempt, max_attempts=MAX_ATTEMPTS,
+                                                    sleep=sleep, on_retry=on_retry)
+        return data, latency, attempts
+
     # --- Challenge 5 ------------------------------------------------------------------------------
     def complete(self, messages, *, system, on_retry=None, sleep=time.sleep):
         """One non-streamed request with a full message list (used for answer evaluation)."""

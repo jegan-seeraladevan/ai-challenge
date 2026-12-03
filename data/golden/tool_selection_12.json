@@ -1,0 +1,17 @@
+{
+  "about": "Challenge 6 stretch: 12 questions, each with the tool the model should call in its first turn. Used by `desk tool-selection` to compare normal tool descriptions with one deliberately vague description.",
+  "questions": [
+    {"question": "Where is order MS-10249 right now?", "expected": "get_order"},
+    {"question": "Has order MS10479 shipped yet?", "expected": "get_order"},
+    {"question": "What items are on order MS-10350?", "expected": "get_order"},
+    {"question": "Is MS-VLV-0200 in stock?", "expected": "check_stock"},
+    {"question": "How many boxes of MS-PPE-0603 do we have?", "expected": "check_stock"},
+    {"question": "Do we sell a 2 inch bronze gate valve?", "expected": "search_catalog"},
+    {"question": "Suggest an angle grinder that costs less than 5000 rupees.", "expected": "search_catalog"},
+    {"question": "What is 8% off 340 units at 1875 rupees each?", "expected": "calculate"},
+    {"question": "Add 18% GST to an invoice of 25400 rupees.", "expected": "calculate"},
+    {"question": "What is the return window for opened items?", "expected": "search_policies"},
+    {"question": "Who has to approve a refund of 60,000 rupees?", "expected": "search_policies"},
+    {"question": "What compensation do we owe a customer when an order arrives 7 days late?", "expected": "search_policies"}
+  ]
+}

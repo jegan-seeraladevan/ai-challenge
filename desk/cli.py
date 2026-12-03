@@ -7,6 +7,8 @@
     desk eval-retrieval   Challenge 5: recall@5 and MRR of the current retrieval pipeline on the golden set.
     desk ablation         Challenge 5: add one retrieval technique at a time, keep what helps, print the table.
     desk eval-answers     Challenge 5: answer the golden questions and judge faithfulness (+ spot check).
+    desk ask --tools      Challenge 6: one round of tool calling (orders, catalog, stock, calculator, policies).
+    desk tool-selection   Challenge 6 stretch: does the model pick the right tool? (--degrade TOOL to compare)
     desk extract          Challenge 3: structured OrderRequest from every email -> results.jsonl / needs_review.jsonl.
     desk eval-extract     Challenge 3: field-level accuracy against the hand labels, plus the SKU check.
 
@@ -33,6 +35,8 @@ from desk.rag import cited_ids, format_context
 from desk.rag_eval import (AzureJudge, by_type, format_ablation, load_golden, run_ablation, run_answer_eval,
                            score_retrieval)
 from desk.retrieval import CONFIG_FILE, Pipeline, RetrievalConfig, load_config, save_config
+from desk.tool_calling import first_tools, run_one_round
+from desk.tools import ToolBox, ToolError
 from desk.retry import DeskError, StreamInterrupted
 from desk.usage import estimate_cost, format_footer, format_turn_footer
 
@@ -109,6 +113,8 @@ def build_parser():
     ask = sub.add_parser("ask", help="ask Desk one question (answered from the policy documents)")
     ask.add_argument("question", help="the question, in quotes")
     ask.add_argument("--temperature", type=_temperature, help="sampling temperature 0-1 (some models reject non-default values)")
+    ask.add_argument("--tools", action="store_true",
+                     help="let the model call tools (orders, catalog, stock, calculator, policy search) - one round")
     _add_rag_options(ask)
     _add_common_options(ask)
 
@@ -158,7 +164,16 @@ def build_parser():
     ea.add_argument("--sample", type=int, default=5, help="answers to print for the manual spot check (default: 5)")
     ea.add_argument("--limit", type=int, help="only the first N questions")
     _add_common_options(ea)
+
+    ts = sub.add_parser("tool-selection", help="check which tool the model picks first for each test question")
+    ts.add_argument("--golden", default="data/golden/tool_selection_12.json", help="questions with the expected tool")
+    ts.add_argument("--degrade", metavar="TOOL", help=f"replace this tool's description with a vague one: {VAGUE!r}")
+    ts.add_argument("--description", metavar="TEXT", help="with --degrade: use this description instead of the vague one")
+    _add_common_options(ts)
     return parser
+
+
+VAGUE = "Gets data."
 
 
 def _load_env():
@@ -186,6 +201,20 @@ def _default_index():
 
 def _default_pipeline(config, rewriter=None):
     return Pipeline(rag_dir(), config, rewriter=rewriter)
+
+
+def _default_toolbox():
+    """The five Challenge 6 tools; policy search uses the Challenge 5 pipeline, loaded on first use."""
+    state = {}
+
+    def policy_search(query):
+        if "pipeline" not in state:
+            pipeline = Pipeline(rag_dir(), load_config())
+            if pipeline.count() == 0:
+                raise ToolError("unavailable", "the policy index is empty", "run `desk ingest` first")
+            state["pipeline"] = pipeline
+        return state["pipeline"].search(query, rag_top_k())
+    return ToolBox(policy_search=policy_search)
 
 
 def _default_judge():
@@ -258,7 +287,7 @@ def _print_sources(text, hits, console):
 
 
 def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, index_factory=_default_index,
-         pipeline_factory=_default_pipeline, judge_factory=_default_judge):
+         pipeline_factory=_default_pipeline, judge_factory=_default_judge, toolbox_factory=_default_toolbox):
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # answers may contain ₹ etc.
@@ -278,7 +307,8 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         settings = load_settings(args.model, args.max_tokens, getattr(args, "history_limit", None))
         fault = FaultInjector.parse(args.simulate or os.getenv("DESK_SIMULATE"))
         llm = llm_factory(settings, fault=fault)
-        retrieval = _open_retrieval(args, index_factory, console, llm, sleep) if args.command in ("ask", "chat") else None
+        needs_retrieval = args.command == "chat" or (args.command == "ask" and not args.tools)
+        retrieval = _open_retrieval(args, index_factory, console, llm, sleep) if needs_retrieval else None
         judge = judge_factory() if args.command == "eval-answers" else None
     except (ConfigError, ValueError) as exc:
         console.err(f"Configuration error: {exc}")
@@ -289,6 +319,10 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     def on_retry(attempt, max_attempts, reason, delay):
         console.err(f"! Attempt {attempt}/{max_attempts} failed: {reason}. Retrying in {delay:.1f}s ...")
 
+    if args.command == "ask" and args.tools:
+        return run_tools(args, llm, settings, console, on_retry, sleep, toolbox_factory())
+    if args.command == "tool-selection":
+        return run_tool_selection(args, llm, console, sleep, toolbox_factory())
     if args.command == "ask":
         return run_ask(args, llm, settings, console, on_retry, sleep, retrieval)
     if args.command == "extract":
@@ -296,6 +330,60 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     if args.command in ("eval-retrieval", "ablation", "eval-answers"):
         return run_rag_eval(args, llm, console, sleep, pipeline_factory, judge)
     return run_chat(args, llm, settings, console, on_retry, sleep, input_fn, retrieval)
+
+
+# --- Challenge 6 ----------------------------------------------------------------------------------
+def run_tools(args, llm, settings, console, on_retry, sleep, toolbox):
+    def on_call(r):
+        args_text = json.dumps(r.input, ensure_ascii=False)
+        status = f"ok, {len(r.text):,} chars" if r.ok else f"ERROR {r.content['error']['type']}: {r.content['error']['message']}"
+        console.err(f"[tool] {r.name}({args_text}) -> {status} ({r.seconds * 1000:.0f} ms)")
+
+    try:
+        run = run_one_round(llm, toolbox, args.question, on_call=on_call, sleep=sleep, on_retry=on_retry)
+    except DeskError as exc:
+        console.err(describe_failure(exc))
+        return 1
+    for name, tool_input in run.not_run:
+        console.err(f"[one round only] the model asked for {name}({json.dumps(tool_input, ensure_ascii=False)}) "
+                    "- not run")
+    console.out(run.answer or "(the model returned no text)")
+    if run.stop_reason == "max_tokens":
+        console.err("[warning: the answer was cut off at the max-tokens limit]")
+    cost = estimate_cost(run.input_tokens, run.output_tokens, settings.price_input_per_mtok,
+                         settings.price_output_per_mtok)
+    console.out("-" * 72 + f"\nmodel: {settings.model} | model calls: {run.model_calls} | tool calls: {len(run.calls)}"
+                f"{f' | not run: {len(run.not_run)}' if run.not_run else ''}\n"
+                f"tokens in: {run.input_tokens:,} | tokens out: {run.output_tokens:,} | latency: {run.seconds:.2f}s "
+                f"| est. cost: ${cost:.6f}")
+    return 0
+
+
+def run_tool_selection(args, llm, console, sleep, toolbox):
+    try:
+        questions = json.loads(Path(args.golden).read_text(encoding="utf-8"))["questions"]
+    except (OSError, ValueError, KeyError) as exc:
+        console.err(f"Error: could not read {args.golden}: {exc}")
+        return 2
+    if args.degrade and args.degrade not in toolbox.tools:
+        console.err(f"Error: no tool named {args.degrade!r}; tools: {', '.join(toolbox.tools)}")
+        return 2
+    bad = args.description or VAGUE
+    descriptions = {args.degrade: bad} if args.degrade else None
+    label = f"{args.degrade} described as {bad!r}" if args.degrade else "the normal descriptions"
+    console.out(f"Tool selection on {len(questions)} questions with {label}:")
+    right = 0
+    for q in questions:
+        try:
+            chosen, _ = first_tools(llm, toolbox, q["question"], descriptions=descriptions, sleep=sleep)
+        except DeskError as exc:
+            chosen = [f"error: {exc.reason}"]
+        ok = q["expected"] in chosen
+        right += ok
+        console.out(f"  {'ok  ' if ok else 'MISS'} expected {q['expected']:<16} chose {', '.join(chosen) or '(no tool)'}"
+                    f"  | {q['question']}")
+    console.out(f"\nCorrect first tool: {right}/{len(questions)} = {right / len(questions):.2f}")
+    return 0
 
 
 # --- Challenge 5 ----------------------------------------------------------------------------------

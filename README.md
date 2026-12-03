@@ -366,11 +366,82 @@ The contradiction answer (q34) still follows the newer policy and says so: "This
 Restocking Update, effective 2026-07-01, which supersedes the older Returns Policy... The older version
 differed: it set the fee at 20%."
 
+## Challenge 6: Tool calling
+
+```powershell
+desk ask "Where is order MS10422 right now?" --tools
+```
+
+```
+[tool] get_order({"order_id": "MS10422"}) -> ok, 570 chars (5 ms)
+Order MS-10422 (Ashoka Builders & Infra, PO-8219) has been **delivered**.
+- **Delivered:** 24 Nov 2026. That was the promised date, so it was on time.
+- **Tracking no.:** SWI136984869 ...
+------------------------------------------------------------------------
+model: global.anthropic.claude-sonnet-5-5 | model calls: 2 | tool calls: 1
+tokens in: 4,662 | tokens out: 278 | latency: 7.88s | est. cost: $0.012104
+```
+
+`--tools` lets the model call tools for one round. Each call is printed as a `[tool]` line and appended to
+`logs/tool_calls.jsonl` (gitignored). Plain `desk ask` keeps the Challenge 4-5 RAG behaviour.
+
+### The tools ([`desk/tools.py`](desk/tools.py))
+
+| Tool | Reads | Notes |
+|---|---|---|
+| `get_order(order_id)` | `data/orders.db` | Status, dates, carrier, tracking, notes, totals, lines with product names; `days_past_promised_date` for open orders. Accepts `MS10422` |
+| `search_catalog(query, category, max_price, in_stock_only)` | `data/catalog.csv` | BM25 keyword search plus filters, top 5 products |
+| `check_stock(sku)` | `data/catalog.csv` | Stock, price, unit, `in_stock` |
+| `calculate(expression)` | - | Safe evaluator over the parsed expression tree: numbers, `+ - * / // % **`, brackets, `round/min/max/abs`. Names, attributes, strings and other calls are refused; exponents are capped |
+| `search_policies(query)` | Challenge 5 pipeline (`retrieval.json`) | Excerpts with citation IDs and effective dates |
+
+Each tool's arguments are a Pydantic model. It produces the JSON schema the model sees (sent with
+`strict: true`) and validates the arguments the model sends back. `ToolBox.run` never raises: invalid
+arguments, unknown IDs and internal failures all return `{"error": {"type", "message", "hint"}}`, which goes
+back to the model as an error result.
+
+### The round trip ([`desk/tool_calling.py`](desk/tool_calling.py))
+
+1. Sonnet gets the question and the 5 tool definitions, with `tool_choice: auto`. Sonnet 5.5 rejects forced tool use.
+2. Every requested tool is validated and run. **All results go back in one message**, so parallel calls work
+   (the calculator example below made 3 calls at once).
+3. The assistant reply is sent back **unchanged, including its thinking blocks**, as the API requires.
+4. Sonnet writes the answer. **One round only:** if it asks for more tools at this point, they are not run.
+   Each gets an error result saying so, and it must answer with what it has (`tool_choice: none`).
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| Tools with JSON-schema parameters: `get_order`, `search_catalog`, `check_stock`, `calculate` (safe evaluator), `search_policies` (Ch 5 retriever) | [`desk/tools.py`](desk/tools.py) | `test_five_strict_tool_definitions`, `test_get_order_reads_the_database`, `test_check_stock`, `test_search_catalog_with_filters`, `test_search_policies_wraps_the_retriever`, `test_calculator_does_exact_arithmetic`, `test_calculator_refuses_anything_but_arithmetic` |
+| Round trip: request, tool calls, validate, execute, return results, final answer | `run_one_round` | `test_round_trip_sends_tool_results_and_the_unchanged_reply` |
+| Tool failures go back as structured error results, never crashes | `ToolBox.run` | `test_get_order_errors_are_structured`, `test_unknown_tool_and_crashing_tool_become_errors`, `test_a_failing_tool_goes_back_as_an_error_result` |
+| Handle two tools at once | All results in one user message | `test_two_tool_calls_at_once_go_back_in_one_message` |
+| Careful tool descriptions; log every call | `DESCRIPTIONS`; `logs/tool_calls.jsonl` | `test_every_call_is_logged` |
+| Done: order status comes from the database | `get_order` | live run above (MS-10422 delivered, tracking SWI136984869) |
+| Done: discount maths through the calculator | `calculate`; the system prompt requires it for every calculation | live: 3 parallel `calculate` calls gave Rs 6,37,500 - 76,500 = Rs 5,61,000 |
+| Done: an unknown order ID gets a graceful answer | `not_found` error result | live: "I couldn't find order MS-99999 in our order system... Could you check the order number?" |
+| Stretch: a deliberately bad description degrades tool selection | `desk tool-selection --degrade TOOL [--description TEXT]` on [`data/golden/tool_selection_12.json`](data/golden/tool_selection_12.json) | `test_tool_selection_reports_accuracy_and_can_degrade_a_description`; results below |
+
+### Stretch result: tool selection with a bad description
+
+12 questions, each with the tool the model should call first:
+
+| `check_stock` description | Correct first tool |
+|---|---|
+| Normal | **12/12** |
+| Vague: "Gets data." | **12/12** |
+| Misleading: "Lists the past order history of a customer account for reporting. Do not use for products." | **10/12**: both stock questions went to `search_catalog` |
+
+A vague description did no harm, because the tool's name and its parameter description still said what it is
+for. A misleading one did: the model trusted the description over the name.
+
 ## Project layout
 
 ```
 desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
-                 OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline)
+                 OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline,
+                 tools and one-round tool calling)
 retrieval.json   the retrieval pipeline chosen by the ablation (used by ask/chat)
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)
