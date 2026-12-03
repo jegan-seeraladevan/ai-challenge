@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -80,6 +80,36 @@ class SearchPoliciesArgs(_Args):
                                    "'apology and compensation for orders delivered late'.")
 
 
+# --- Challenge 7: agent-only tools ---------------------------------------------------------------
+
+OrderStatus = Literal["pending", "processing", "shipped", "delivered", "delayed", "cancelled", "returned"]
+
+
+class FindOrdersArgs(_Args):
+    customer: str = Field(description="Customer company name or part of it, e.g. 'Apex Industries' or 'Apex'.")
+    status: Optional[OrderStatus] = Field(description="Only orders with this status, e.g. 'delayed'. null for all.")
+
+
+class DraftEmailArgs(_Args):
+    to: str = Field(description="Recipient email address, e.g. the customer contact from the order system.")
+    subject: str = Field(description="Email subject line.")
+    body: str = Field(description="The full email text, ready to send, signed by Meridian Customer Operations.")
+
+
+class TrackShipmentArgs(_Args):  # GLUE (Break-it: third-party capability)
+    tracking_no: str = Field(description="The carrier tracking number from get_order, e.g. SWI136984869.")
+
+
+class TodoItem(_Args):
+    task: str = Field(description="One step of the plan, short and concrete.")
+    status: Literal["pending", "in_progress", "done"] = Field(description="Where this step stands.")
+
+
+class UpdateTodoArgs(_Args):
+    items: list[TodoItem] = Field(description="The WHOLE plan, every step with its current status (this replaces "
+                                              "the previous list).")
+
+
 DESCRIPTIONS = {
     "get_order": (
         "Look up one Meridian order in the order system: status (pending, processing, shipped, delivered, delayed, "
@@ -102,6 +132,22 @@ DESCRIPTIONS = {
         "terms, refunds and approvals, order changes, delivery delays and compensation, damaged shipments, quotes "
         "and price errors). Returns the most relevant excerpts with citation IDs like [delivery-delays.md#4] and "
         "effective dates. Use it before stating any Meridian rule, fee, threshold or time limit."),
+    "find_orders": (
+        "List a customer's orders from the order system, optionally only those with one status (for example "
+        "'delayed'). Returns each order's ID, status, order / promised / delivered dates, days past the promised "
+        "date for open orders, total and notes, plus the customer's contact name and email. Use it when you know "
+        "the customer but not the order IDs; then use get_order for the full details of an order."),
+    "draft_email": (
+        "Save an email DRAFT to the outbox folder for a person to review. It does NOT send anything - nothing "
+        "leaves Meridian. Returns the file path of the saved draft. Use it once per email; write the complete "
+        "text, with no placeholders."),
+    "track_shipment": (  # GLUE (Break-it: third-party capability)
+        "Live tracking events from the carrier for one shipment: current status and every scan with time and "
+        "location. Only SwiftLine Logistics is connected (tracking numbers starting SWI). Get the tracking "
+        "number from get_order first."),
+    "update_todo": (
+        "Write or update your plan for the task as a checklist. Call it first with every step you intend to take, "
+        "then again whenever a step is done or the plan changes, always sending the whole list."),
 }
 
 
@@ -182,6 +228,22 @@ class ToolBox:
             Tool("calculate", DESCRIPTIONS["calculate"], CalculateArgs, self._calculate),
             Tool("search_policies", DESCRIPTIONS["search_policies"], SearchPoliciesArgs, self._search_policies),
         )}
+
+    def add_agent_tools(self, outbox="outbox", todo=False, carrier=None):
+        """Challenge 7: find_orders and draft_email (plus update_todo for the planning stretch, and
+        track_shipment when a carrier client is given)."""
+        self.outbox = Path(outbox)
+        self.todo = []
+        extra = [Tool("find_orders", DESCRIPTIONS["find_orders"], FindOrdersArgs, self._find_orders),
+                 Tool("draft_email", DESCRIPTIONS["draft_email"], DraftEmailArgs, self._draft_email)]
+        if carrier is not None:  # GLUE (Break-it: third-party capability)
+            self.carrier = carrier
+            extra.append(Tool("track_shipment", DESCRIPTIONS["track_shipment"], TrackShipmentArgs,
+                              lambda args: self.carrier.track(args.tracking_no)))
+        if todo:
+            extra.append(Tool("update_todo", DESCRIPTIONS["update_todo"], UpdateTodoArgs, self._update_todo))
+        self.tools.update({t.name: t for t in extra})
+        return self
 
     def definitions(self, descriptions=None):
         """Tool definitions for the model. `descriptions` overrides some descriptions (used by the stretch test)."""
@@ -289,6 +351,58 @@ class ToolBox:
 
     def _calculate(self, args):
         return {"expression": args.expression, "result": safe_eval(args.expression)}
+
+    def _find_orders(self, args):
+        con = sqlite3.connect(self.db_path)
+        con.row_factory = sqlite3.Row
+        try:
+            sql = ("SELECT o.id, o.status, o.order_date, o.promised_date, o.delivered_date, o.total, o.notes, "
+                   "c.name AS customer, c.contact_name, c.email FROM orders o JOIN customers c ON c.id = o.customer_id "
+                   "WHERE lower(c.name) LIKE ?")
+            params = [f"%{args.customer.strip().lower()}%"]
+            if args.status:
+                sql += " AND o.status = ?"
+                params.append(args.status)
+            rows = con.execute(sql + " ORDER BY o.id", params).fetchall()
+        finally:
+            con.close()
+        if not rows:
+            raise ToolError("not_found", f"no orders for a customer matching {args.customer!r}"
+                            + (f" with status {args.status}" if args.status else ""),
+                            "check the customer name, or try without a status filter")
+        customers = {r["customer"]: {"customer": r["customer"], "contact_name": r["contact_name"], "email": r["email"]}
+                     for r in rows}
+        orders = []
+        for r in rows[:50]:
+            o = {k: r[k] for k in ("id", "customer", "status", "order_date", "promised_date", "delivered_date",
+                                   "total", "notes")}
+            if o["status"] not in ("delivered", "cancelled", "returned") and o["promised_date"]:
+                o["days_past_promised_date"] = max(0, (self.today - date.fromisoformat(o["promised_date"])).days)
+            orders.append(o)
+        return {"customers": list(customers.values()), "count": len(rows), "orders": orders, "as_of": self.today.isoformat(),
+                **({"note": f"showing the first 50 of {len(rows)}"} if len(rows) > 50 else {})}
+
+    def _draft_email(self, args):
+        import re
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", args.to.strip()):
+            raise ToolError("invalid_arguments", f"{args.to!r} is not an email address")
+        if not args.subject.strip() or not args.body.strip():
+            raise ToolError("invalid_arguments", "subject and body must not be empty")
+        self.outbox.mkdir(parents=True, exist_ok=True)
+        slug = re.sub(r"[^a-z0-9]+", "-", args.subject.lower()).strip("-")[:50] or "draft"
+        path = self.outbox / f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{slug}.md"
+        n = 2
+        while path.exists():  # never overwrite an earlier draft
+            path = path.with_name(f"{path.stem.rsplit('~', 1)[0]}~{n}.md")
+            n += 1
+        path.write_text(f"To: {args.to.strip()}\nSubject: {args.subject.strip()}\nStatus: DRAFT - not sent\n\n"
+                        f"{args.body.strip()}\n", encoding="utf-8")
+        return {"saved_to": str(path), "sent": False, "note": "Draft saved for review. Nothing was sent."}
+
+    def _update_todo(self, args):
+        self.todo = [i.model_dump() for i in args.items]
+        counts = {s: sum(1 for i in self.todo if i["status"] == s) for s in ("pending", "in_progress", "done")}
+        return {"todo": self.todo, "counts": counts}
 
     def _search_policies(self, args):
         if self.policy_search is None:

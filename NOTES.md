@@ -2834,3 +2834,63 @@ rank 1  How long does a customer have to raise a pricing dispute?
 > 3. Get approval for any credit above ₹5,000.
 >
 > If you ask me again, I can run the stock checks, credit calculations and approval lookup and fill in the drafts.
+
+## Challenge 7: The agent loop, from scratch
+
+### Break it 1
+
+**Q:** A teammate wants your order tools inside their IDE assistant. How do you give them that?
+
+**A:**
+
+> There is no good way today. The tools live inside Desk: they are methods on Desk's `ToolBox` class, their
+> schemas come from Desk's Pydantic models, they read `data/orders.db` from a local path, and they are called in
+> Anthropic's tool-use format by Desk's own loop. The teammate would have to copy the `desk/` package (with its
+> dependencies and data paths) into their project, or rewrite every tool in their assistant's tool format, or wait
+> for an HTTP API in front of the tools. Each option is a separate copy per assistant, and every fix to a tool has
+> to be repeated in every copy.
+
+### Break it 2
+
+**Q:** Add a third-party capability (a shipping-carrier API, Slack, GitHub). Count the lines of custom glue.
+
+**A:**
+
+> Added SwiftLine shipment tracking (`track_shipment`, `desk/carriers.py`, against a simulated carrier API).
+> Glue needed for this one system:
+>
+> | Glue | Lines of code |
+> |---|---|
+> | Client: API key, request, HTTP error -> structured error, carrier status codes -> words, reshaping the response | 22 |
+> | Tool: argument model, description, registration | 11 |
+> | Wiring into the agent (API key from `.env`) | 2 |
+> | **Total** | **35** (plus 12 lines of tests) |
+>
+> The glue works for this agent only; a second agent that wanted tracking would need its own 35 lines.
+
+**Q:** Where is the shipment for order MS-10422 according to the carrier, and was it delivered on time?
+
+**A:**
+
+> Order MS-10422 (Ashoka Builders & Infra, PO-8219) was delivered on time, according to SwiftLine Logistics. Its tracking number is SWI136984869.
+>
+> **Carrier status:** Delivered to the consignee on 2026-11-24 at 14:30 IST.
+>
+> **Scan history:**
+> - 2026-11-17 10:15: Picked up at Pune Hub.
+> - 2026-11-18 06:40: In transit.
+> - 2026-11-24 08:05: Out for delivery from the Destination Hub.
+> - 2026-11-24 14:30: Delivered to the consignee.
+>
+> **On time?** Yes. The promised date was 2026-11-24, and the carrier scan and the order system both show delivery on that day. The order shipped on 2026-11-17, one day after it was placed.
+
+### Break it 3
+
+**Q:** Imagine 5 agents and 10 systems. How many integrations is that?
+
+**A:**
+
+> Point to point, every agent needs its own glue for every system: 5 x 10 = **50 integrations**, each with its
+> own schema, auth and error handling (about 1,750 lines at ~35 each), and one change to a system's API means 5
+> fixes. With a shared protocol each system is wrapped once as a server and each agent speaks the protocol once:
+> 10 + 5 = **15 integrations**, and a change to a system's API is 1 fix.

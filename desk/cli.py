@@ -9,6 +9,7 @@
     desk eval-answers     Challenge 5: answer the golden questions and judge faithfulness (+ spot check).
     desk ask --tools      Challenge 6: one round of tool calling (orders, catalog, stock, calculator, policies).
     desk tool-selection   Challenge 6 stretch: does the model pick the right tool? (--degrade TOOL to compare)
+    desk agent "task"     Challenge 7: the agent loop - tools until done, with step / token / cost / time limits.
     desk extract          Challenge 3: structured OrderRequest from every email -> results.jsonl / needs_review.jsonl.
     desk eval-extract     Challenge 3: field-level accuracy against the hand labels, plus the SKU check.
 
@@ -35,6 +36,7 @@ from desk.rag import cited_ids, format_context
 from desk.rag_eval import (AzureJudge, by_type, format_ablation, load_golden, run_ablation, run_answer_eval,
                            score_retrieval)
 from desk.retrieval import CONFIG_FILE, Pipeline, RetrievalConfig, load_config, save_config
+from desk.agent import Agent, Budget, format_step
 from desk.tool_calling import first_tools, run_one_round
 from desk.tools import ToolBox, ToolError
 from desk.retry import DeskError, StreamInterrupted
@@ -170,6 +172,17 @@ def build_parser():
     ts.add_argument("--degrade", metavar="TOOL", help=f"replace this tool's description with a vague one: {VAGUE!r}")
     ts.add_argument("--description", metavar="TEXT", help="with --degrade: use this description instead of the vague one")
     _add_common_options(ts)
+
+    b = Budget()
+    ag = sub.add_parser("agent", help="run the agent loop on a task: tools until done, within limits")
+    ag.add_argument("task", help="the task, in quotes")
+    ag.add_argument("--max-steps", type=int, default=b.max_steps, help=f"model calls (default {b.max_steps})")
+    ag.add_argument("--max-run-tokens", type=int, default=b.max_tokens, help=f"tokens for the whole run (default {b.max_tokens:,})")
+    ag.add_argument("--max-cost", type=float, default=b.max_cost, help=f"estimated USD for the whole run (default {b.max_cost:.2f})")
+    ag.add_argument("--timeout", type=float, default=b.timeout_seconds, help=f"wall-clock seconds (default {b.timeout_seconds:.0f})")
+    ag.add_argument("--todo", action="store_true", help="give the agent an update_todo tool and ask it to plan first")
+    ag.add_argument("--outbox", default="outbox", help="folder for draft emails (default: outbox)")
+    _add_common_options(ag)
     return parser
 
 
@@ -323,6 +336,8 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         return run_tools(args, llm, settings, console, on_retry, sleep, toolbox_factory())
     if args.command == "tool-selection":
         return run_tool_selection(args, llm, console, sleep, toolbox_factory())
+    if args.command == "agent":
+        return run_agent(args, llm, settings, console, on_retry, sleep, toolbox_factory())
     if args.command == "ask":
         return run_ask(args, llm, settings, console, on_retry, sleep, retrieval)
     if args.command == "extract":
@@ -330,6 +345,34 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     if args.command in ("eval-retrieval", "ablation", "eval-answers"):
         return run_rag_eval(args, llm, console, sleep, pipeline_factory, judge)
     return run_chat(args, llm, settings, console, on_retry, sleep, input_fn, retrieval)
+
+
+# --- Challenge 7 ----------------------------------------------------------------------------------
+def run_agent(args, llm, settings, console, on_retry, sleep, toolbox):
+    budget = Budget(args.max_steps, args.max_run_tokens, args.max_cost, args.timeout)
+    if min(budget.max_steps, budget.max_tokens) < 1 or budget.max_cost <= 0 or budget.timeout_seconds <= 0:
+        console.err("Configuration error: limits must be positive")
+        return 2
+    from desk.carriers import MockSwiftLineServer, SwiftLineClient  # GLUE (Break-it: third-party capability)
+    carrier = SwiftLineClient(MockSwiftLineServer(toolbox.db_path), os.getenv("SWIFTLINE_API_KEY", "test-key"))
+    toolbox.add_agent_tools(outbox=args.outbox, todo=args.todo, carrier=carrier)
+    console.out(f"Agent | model: {settings.model} | tools: {', '.join(toolbox.tools)}")
+    console.out(f"Limits: {budget.max_steps} steps, {budget.max_tokens:,} tokens, ${budget.max_cost:.2f}, "
+                f"{budget.timeout_seconds:.0f}s\n")
+    agent = Agent(llm, toolbox, settings, budget, todo=args.todo, sleep=sleep, on_retry=on_retry,
+                  on_step=lambda s: console.err(format_step(s)))
+    try:
+        run = agent.run(args.task)
+    except DeskError as exc:
+        console.err(describe_failure(exc))
+        return 1
+    drafts = [c.input for s in run.steps for c in s.calls if c.tool == "draft_email" and c.ok and not c.repeated]
+    console.out("\n" + (run.answer or "(the model returned no text)"))
+    console.out("-" * 72 + f"\nstopped: {run.stop_reason} | steps: {len(run.steps)} | tool calls: {run.tool_calls} | "
+                f"drafts saved: {len(drafts)}\n"
+                f"tokens in: {run.input_tokens:,} | tokens out: {run.output_tokens:,} | time: {run.seconds:.1f}s | "
+                f"est. cost: ${run.cost:.4f}" + (f"\ntrace: {run.trace_path}" if run.trace_path else ""))
+    return 0
 
 
 # --- Challenge 6 ----------------------------------------------------------------------------------

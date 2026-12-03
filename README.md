@@ -436,12 +436,115 @@ back to the model as an error result.
 A vague description did no harm, because the tool's name and its parameter description still said what it is
 for. A misleading one did: the model trusted the description over the name.
 
+## Challenge 7: The agent loop, from scratch
+
+```powershell
+desk agent "For every Apex Industries order delayed more than 5 days, check whether the items are back in stock and draft an apology quoting the right policy clause."
+```
+
+```
+step  1 | in 2,911 out 134 | 12.2s | total $0.0072
+         find_orders({"customer": "Apex Industries", "status": "delayed"}) -> ok 1,725 chars
+         search_policies({"query": "apology and compensation for orders delivered late"}) -> ok 3,999 chars
+step  2 | in 5,238 out 614 | 5.1s | total $0.0238
+         get_order({"order_id": "MS-10249"}) -> ok 808 chars          (x5)
+         check_stock({"sku": "MS-FIT-0546"}) -> ok 151 chars          (x5)
+         search_policies({"query": "refund and credit note approval thresholds"}) -> ok 4,146 chars
+step  3 | in 10,407 out 1,392 | 12.4s | total $0.0585
+         calculate({"expression": "round(48100*0.05,2)"}) -> ok 55 chars   (x10)
+step  4 | in 12,322 out 4,092 | 33.0s | total $0.1241
+         draft_email({"to": "meena.patel@apex-industries.example", ...}) -> ok 160 chars   (x5)
+step  5 | in 16,920 out 1,251 | 11.0s | total $0.1704 | final answer
+...
+stopped: completed | steps: 5 | tool calls: 28 | drafts saved: 5
+```
+
+Options: `--max-steps N` (25), `--max-run-tokens N` (400,000), `--max-cost USD` (1.00), `--timeout S` (300),
+`--todo` (planning stretch), `--outbox DIR`. One trace line per step (tokens, time, running cost) and one line
+per tool call (arguments, result size, errors, repeats). Each run is also saved as JSONL in `runs/`
+(gitignored); drafts go to `outbox/` (gitignored).
+
+### The loop ([`desk/agent.py`](desk/agent.py))
+
+```
+while True:
+    check the stop conditions
+    call the model with the whole history and the tools (tool_choice auto)
+    if it asks for no tools -> that is the final answer: stop "completed"
+    run every tool it asked for (several per step), append its reply unchanged and all results, repeat
+```
+
+| Stop condition | Default | Behaviour |
+|---|---|---|
+| Max steps | 25 model calls | Stop |
+| Token budget | 400,000 tokens | Stop when reached, or when the next call is projected to exceed it |
+| Cost budget | $1.00 | Stop when reached, or when the next call is projected to exceed it |
+| Wall clock | 300 s | Stop |
+| Repeated call | Same tool, same arguments | 2nd time: not re-run, the earlier result is returned with a warning; 3rd time: stop |
+
+The projection is needed because the history grows every step, so one step can cost far more than the one
+before it. Checking only what had already been spent let a $0.15 run reach $0.30. The projection is the last
+call's input, plus the tokens appended since, plus an output like the last one.
+
+**A stopped run still reports.** One last call with tools off asks the agent for what it completed, what is
+left and why it stopped. That call is allowed past the budget, because it is what makes a stopped run report
+anything.
+
+**Tools:** the five from Challenge 6, plus:
+
+- `find_orders(customer, status)`: the gap found in Challenge 6's Break-it. Without it the agent cannot even
+  find Apex's orders.
+- `draft_email(to, subject, body)`: writes `outbox/<time>-<subject>.md` marked `DRAFT - not sent`, never
+  overwrites a draft, and sends nothing.
+- `update_todo(items)`: only with `--todo`.
+- `track_shipment(tracking_no)`: live carrier scans from SwiftLine, through a simulated carrier API
+  ([`desk/carriers.py`](desk/carriers.py)). It was added for the Break-it to count the glue one third-party
+  system needs: 35 lines (see `NOTES.md`).
+
+**Agentic RAG:** `search_policies` is just a tool. The agent decides when to search, what to search for, and
+searches again with a better query when the excerpts don't answer. In the Apex run it made a second, different
+search for the approval thresholds.
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| The loop: model, tools, results, repeat until no tool calls | `Agent.run` | `test_loop_runs_dependent_steps_until_the_model_stops_calling_tools` |
+| Stop conditions: max steps, token / cost budget, wall-clock timeout, repeated-call detector | `Agent._limit_reached`, repeat handling in `Agent.run` | `test_max_steps_stops_and_the_agent_reports_what_it_managed`, `test_cost_and_token_budgets_stop_the_run`, `test_budget_stops_before_a_step_that_would_overshoot_it`, `test_wall_clock_timeout_stops_the_run`, `test_repeated_identical_call_is_not_rerun_then_stops_the_run` |
+| Write tool `draft_email` that saves to `outbox/` and sends nothing | [`desk/tools.py`](desk/tools.py) `_draft_email` | `test_draft_email_saves_a_draft_and_sends_nothing` |
+| Agentic RAG: retrieval is a tool the agent controls | `search_policies` + the agent prompt ("search again with a better query") | Apex run: two different policy searches |
+| Readable trace per step: tool, arguments, result size, tokens | `format_step`; JSONL in `runs/` | `test_trace_file_and_readable_step_lines` |
+| Done: the Apex task completes end to end in one run | 5 steps, 28 tool calls, $0.17. All 5 delayed orders found; stock matches the answer key (3 back in stock, 2 not); credits via `calculate`; 5 drafts saved, none sent | live run above |
+| Done: a deliberately impossible task stops on budget and reports what it managed | "Draft a personalised apology for each of the 25 delayed orders" with `--max-cost 0.15`: stopped `max_cost` after reading all 25 orders and calculating all 25 credits, and listed the 25 drafts still to write | `docs/ch07/` transcript (local) |
+| Done: the run can be followed by reading the trace | One line per step and per tool call | trace above |
+| Stretch: todo-list tool; compare step counts | `--todo`, `update_todo` | `test_todo_mode_asks_the_agent_to_plan_first`; result below |
+
+**Stretch result (Apex task, one run each):**
+
+| | Steps | Tool calls | Cost |
+|---|---|---|---|
+| Without a plan | 5 | 28 | $0.170 |
+| With `--todo` | 5 | 24 (incl. 1 `update_todo`) | $0.160 |
+
+Planning first did not reduce the steps. The task parallelises well and the model already plans in its thinking.
+It wrote the plan once and never updated it. The 4 fewer tool calls came from computing credits on one basis
+instead of two, which is within normal run-to-run variation.
+
+Observations from the live runs:
+
+- **The agent often avoids impossible work.** Asked to check 200 SKUs one at a time with no tool that lists
+  them, it checked what it could find and stopped by itself to ask how to proceed. Asked to look up 500 orders
+  one by one, it used `find_orders` with status `delayed` instead (25 orders, Rs 53,88,670.10, which matches the
+  database). A budget stop needed a task whose work cannot be shortened: writing 25 separate emails.
+- **Citation IDs leak into customer emails.** The drafts quote `[delivery-delays.md#4]`. That is right for an
+  internal answer, but not for a customer-facing email.
+
 ## Project layout
 
 ```
 desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
                  OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline,
-                 tools and one-round tool calling)
+                 tools and one-round tool calling, the agent loop)
 retrieval.json   the retrieval pipeline chosen by the ablation (used by ask/chat)
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)

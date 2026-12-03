@@ -24,6 +24,10 @@ results/
 # Tool-call log (desk ask --tools) - local run data, not committed
 logs/
 
+# Agent runs (Challenge 7): draft emails and per-run traces - local run data, not committed
+outbox/
+runs/
+
 # Secrets - never commit
 .env
 *.csv.bak
