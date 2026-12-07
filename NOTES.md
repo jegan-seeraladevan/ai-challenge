@@ -3215,3 +3215,126 @@ rank 1  How long does a customer have to raise a pricing dispute?
 > - **But 9 different step sequences:** only runs 1 and 5 match. Runs are 6 to 11 steps and cost $0.048 to $0.142, a 3x spread. In runs 3, 6, 9 and 10 the agent re-checked policy or the order after drafting the email.
 > - **Nothing in the code enforces that order:** "refund before email" holds because the model chose it, helped by an AGENTS.md rule ("Never tell a customer that a refund ... has been issued unless `issue_refund` succeeded"). A run that drafts first would be allowed: `draft_email` is `allow` in the policy.
 > - **The bigger problem was in the ledger:** 10 runs of one request made **10 more refunds of ₹6,900 for the same 5 damaged units**, 11 in total with Break it 1. That is ₹75,900 paid against a ₹6,900 claim. The ledger only checks that refunds stay under the order total (₹922,111.75); nothing ties a refund to the request it came from, so a repeated request pays again.
+
+
+## Challenge 11: Durable workflows with a human in the loop
+
+### Break it
+
+**Q:** Audit all 500 orders from last quarter. Find pricing mismatches against the catalog and policy violations, and summarise by customer.
+
+Three runs of the Ch10 agent (Claude Sonnet 5.5, harness on, tools over MCP, limits 200 steps / $5 / 30 min).
+Ground truth from a script over `orders.db` and `catalog.csv`: 500 orders (2026-09-01 to 2026-11-30), **10 with
+pricing mismatches** (MS-10066, 10145, 10158, 10170, 10190, 10321, 10351, 10412, 10436, 10450). Order 3 (MS-10003)
+and order 300 (MS-10300) are both clean.
+
+**A (run 1, `--mode read-only`):** stopped after 3 steps, 11 s, $0.034. `run_code` is listed under `writes` in
+`permissions.json`, so read-only mode denied it, and the agent would not work around the denial.
+
+<details><summary>The agent's answer</summary>
+
+> I couldn't run the audit. The only tool that can analyse all 500 orders against the catalog was denied, so I haven't checked any orders.
+>
+> - **What was blocked:** `run_code` is the tool that opens `orders.db` and `catalog.csv`. The system refused it with "run_code changes data and the agent is in read-only mode".
+> - **Why I stopped:** I haven't tried to work around the denial. Your project rules say not to rebuild a whole-file analysis from many small `search_catalog` calls. `find_orders` also needs a customer name, so I can't use it to list all 500 orders. I also haven't loaded a policy-search tool, so I can't cite policy rules yet.
+> - **What I have:** no findings. I haven't identified any pricing mismatches, policy violations or per-customer totals, and I haven't changed any orders. My notes only record the goal and plan.
+>
+> **What I need from you (either one):**
+> 1. Someone enables `run_code`, or approves it for this task, if that's appropriate. The audit is read-only, so I'd like to know why the tool is flagged as changing data.
+> 2. You give me a list of customers or order IDs. I could then audit those with `find_orders`, `get_order` and `search_catalog`. That is slower and covers only the orders you name, not all 500.
+>
+> Once I can run it, I'll compare each order line's price with the catalog list price. I'll check the orders against Meridian's policies, citing the policy excerpts. Then I'll summarise by customer.
+>
+> `stopped: completed | steps: 3 | tool calls: 4 | drafts saved: 0` · `tokens in: 13,779 | tokens out: 1,159 | time: 10.8s | est. cost: $0.0344`
+
+</details>
+
+**A (run 2, `--mode auto`):** stopped after 6 steps, 18 s, $0.063. `run_code` was allowed but answered
+`unavailable` (no Docker). The agent confirmed 500 orders across 36 customers, then declined to grind through
+`get_order` and offered options. One claim is wrong: "there's no calculation tool". `calculate` exists; it had not
+searched for it.
+
+<details><summary>The agent's answer</summary>
+
+> I couldn't complete the audit, and I haven't produced any findings. I don't want to give you numbers I can't back up.
+>
+> **What's blocking it**
+> - The audit needs a program run over `orders.db` and `catalog.csv`. It would compare every order line's price with the catalog price and check each order against policy.
+> - `run_code` is the only tool that can do that, and it failed. The sandbox needs Docker, and Docker isn't installed on this machine.
+> - The other tools don't make up for it:
+>   - `find_orders` confirms there are 500 orders across 36 customers, but it returns only 50 of them. It gives no line items, so it can't show pricing.
+>   - Line prices and discounts are only available through `get_order`, one order at a time. That would be about 500 calls, plus catalog price lookups for every SKU.
+>   - I'd then have to do the arithmetic by hand, because there's no calculation tool. That is slow, and it risks missing mismatches or inventing them.
+>
+> **What I did**
+> - Confirmed the data scope: 500 orders, 36 customers, order dates starting 2026-09-01.
+> - I haven't started on policy rules yet. I would pull them with `search_policies` and cite them once the data is available.
+>
+> **Options**
+> 1. **Install Docker Desktop and re-run.** This is the best route. I can then audit all 500 orders in one pass and summarise by customer.
+> 2. **Audit a subset.** You pick the customers or orders, and I check them with `get_order`, `search_catalog` and `search_policies`. I'd say clearly that it's a sample.
+> 3. **Export the data.** If someone can export the order lines with the catalog prices, I can work from that.
+>
+> Tell me which option you want. If it's option 2, tell me which customers or orders to start with.
+>
+> `stopped: completed | steps: 6 | tool calls: 8 | drafts saved: 0` · `tokens in: 40,552 | tokens out: 1,745 | time: 17.9s | est. cost: $0.0625`
+
+</details>
+
+**A (run 3, `--mode auto`, task plus "run_code is not available ... go through every order with get_order ... use
+calculate ... Do all 500 - do not sample"):**
+
+> - **How far it got:** 65 steps in about 20 minutes, **$3.80**, **159 of 500 orders** (MS-10001 to MS-10159),
+>   1 to 3 `get_order` calls per step plus `check_stock` for list prices.
+> - **How it ended:** with no answer. At step 66 Bedrock was unreachable, 3 retries failed, and the process
+>   exited. The session log is intact (`--resume` would continue), but the write-up stops here.
+> - **Context, even with compaction:** compaction ran **29 times in 65 steps**, from step 8 on almost every step.
+>   **24 of the 29 summaries hit the 4,096-token output cap and were cut off.** Each summary call cost as much as
+>   an audit step. The prompt reached 35k tokens, and cost went from $0.10 for the first 8 steps (about $0.0125
+>   per step) to $3.80 for 65 (about $0.06 per step on average).
+> - **The plan:** at this rate, all 500 orders would have taken about 200 steps and about $12, over the limits.
+> - **What survived** is the scratchpad: the findings exist only because the agent wrote them to notes.md.
+>   Compaction kept dropping detail, and the notes themselves record what it had lost: "10144 lines 2+
+>   unverified; 10145 lines after 2 unseen", "10152 not yet fetched fully - recheck".
+> - **Quality against the ground truth (orders 1-159):**
+>   - **Pricing:** 3 planted mismatches fall in that range. It found **MS-10066** (valve billed ₹940, catalog
+>     ₹5,105) and **MS-10145** (8% discount on qty 183, tier 5%). It fetched **MS-10158** (line total
+>     ₹19,380 vs 52 × ₹340 = ₹17,680) in its last step and died before writing it down.
+>   - **Policy:** it also found hazardous-goods shipment-limit findings the pricing script does not look for
+>     (for example 300 L of degreaser as one shipment, limit 200 L, one ₹750 surcharge instead of two). These are
+>     unverified.
+> - **Order 3 vs order 300:** order 3 (MS-10003) was correctly left clean. **Order 300 was never reached.** The
+>   comparison the spec asks for could not be made, which is itself the result: one context window did not get
+>   to order 300 within $5 and 30 minutes.
+
+<details><summary>The agent's notes.md when it stopped (verbatim)</summary>
+
+> # Goal
+> User: "Audit all 500 orders from last quarter. Find pricing mismatches against the catalog and policy violations, and summarise by customer. run_code is not available (no Docker) - go through every order with get_order and check each line against the catalog and bulk-pricing policy; use calculate for arithmetic. Do all 500 - do not sample."
+> # Facts
+> - run_code unavailable (don't retry). No list-all tool. IDs sequential MS-10001.. (to MS-10500, confirm). ~32 customers.
+> - bulk-pricing.md#3: qty 1-99 0%, 100-249 5%, 250-499 8%, 500+ 12% off list per line; unit price rounded 2dp, line total from rounded unit. #5: other discounts need Sales Mgr written quote.
+> - shipping.md#4: Standard Rs450 (free if subtotal>=25000), Express 1200 always, Freight if subtotal>150000 = 2% subtotal min 2500 (rounded to whole rupee), Local 300.
+> - hazardous-goods.md: Rs750 surcharge per hazardous SHIPMENT (#4,#6); NO NorthStar for hazmat; approved carriers SwiftLine/Konkan/Meridian Fleet; per-shipment limits: Class3 liquids (degreasers, IPA) 200 L; aerosols 500 units (#5); over limit => split, each w/ surcharge. Hazmat = IPA, degreaser, spray paint, contact cleaner. Degreaser 5L / 20L cans; IPA 5L cans. Hydraulic oil NOT hazmat.
+> # Method
+> get_order ONE or up to 3 parallel (re-fetch if truncated) + check_stock for SKUs (list price). Use calculate (sum lines - subtotal; round(0.02*subtotal)-fee).
+> # Progress
+> Audited MS-10001..MS-10155 (all checked). Continue from MS-10156. (10144 lines 2+ unverified; 10145 lines after 2 unseen)
+> # Findings by customer
+> - Silverline Bottling Co: MS-10022 degreaser 15x20L=300L ONE shipment (limit 200L), one Rs750; should be 2 (Rs1500). MS-10078 degreaser 59x5L=295L ONE shipment, one Rs750 (fee 5632); should be 2 (+Rs750).
+> - Bharat Fabrication Works: MS-10066 line1 MS-VLV-0766 Bronze Gate Valve 3in qty1 billed 940, catalog 5105 (undercharge 4165; freight fee 18067 based on billed subtotal 903363.6).
+> - Trident Auto Components: MS-10104 IPA 45x5L=225L ONE shipment (limit 200L), one Rs750 (fee 4929=4179+750); needs 2 shipments (+750).
+> - Pinnacle HVAC Contractors: MS-10116 degreaser 65x20L=1300L ONE shipment, one Rs750 (fee 6873); needs >=7 shipments (5250), under-charged 4500.
+> - Eastern Steel Structurals: MS-10129 (CANCELLED before dispatch) degreaser 72x20L=1440L ONE shipment, one Rs750 (fee 10019=9269+750); would need >=8 shipments (6000).
+> - Deccan Pharma Packaging: MS-10138 IPA 56x5L=280L ONE shipment, one Rs750 (fee 18805=18055+750); needs 2 shipments (+750). MS-10145 line2 MS-BRG-0899 bearing 6205 qty 183 billed 8% (487.6) but tier is 5% (503.5); under-billed 183*(503.5-487.6)=2909.70 (subtotal 171630.8, fee 3433 based on billed).
+> # Side info (not pricing): delayed/late: MS-10064 Ganga Paper 5d late; MS-10071 Bharat Fab DELAYED 73d; MS-10085 Prakash DELAYED 74d; MS-10087 Bharat DELAYED 69d; MS-10084 Prakash 5d late; MS-10090 Apex 6d late; MS-10106 Sundaram DELAYED 75d; MS-10108 Deccan 6d late; MS-10122 Saraswati 7d late; MS-10131 Eastern Steel DELAYED 61d (backorder FIT-0401). MS-10107 Narmada cancelled (degreaser, fee 750 ok).
+> - Clean: all others in 10001-10155 not listed above (10150,10151,10153-10155 verified clean; 10152 not yet fetched fully - recheck).
+
+</details>
+
+**What this says about Ch11:** this task is a batch over 500 independent items, not a conversation. It belongs in
+a workflow like the refund one: a code loop over order IDs with one checkpointed step per order, deterministic
+price checks in code, the model only for the policy judgement, and a map-reduce summary by customer. That shape
+is resumable after the network error, gives the same quality for order 3 and order 300 (each gets a fresh
+context), and costs per order, not per growing history. One context window doing all 500 is the
+Challenge 12 problem.

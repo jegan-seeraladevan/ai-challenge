@@ -236,6 +236,9 @@ def build_parser():
     mt.add_argument("--mcp-config", default="mcp_servers.json", help="MCP servers to connect to")
     mt.add_argument("--transcript", metavar="FILE", help="also append everything printed to FILE (UTF-8)")
 
+    from desk.workflow.cli import add_parser as add_refund_parser
+    add_refund_parser(sub, _add_common_options)
+
     lb = sub.add_parser("mcp-lb", help="round-robin load balancer for MCP Streamable HTTP servers")
     lb.add_argument("--port", type=int, default=8770)
     lb.add_argument("--upstream", action="append", required=True, help="an upstream base URL; repeat for each")
@@ -391,6 +394,9 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         return run_memory(args, console)
     if args.command == "meter":
         return run_meter(args, console)
+    if args.command == "refund" and args.refund_command not in ("submit", "worker", "replay"):
+        from desk.workflow.cli import run_refund
+        return run_refund(args, console, None)  # no model needed to decide, list or read timelines
 
     try:
         settings = load_settings(args.model, args.max_tokens, getattr(args, "history_limit", None))
@@ -408,6 +414,9 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     def on_retry(attempt, max_attempts, reason, delay):
         console.err(f"! Attempt {attempt}/{max_attempts} failed: {reason}. Retrying in {delay:.1f}s ...")
 
+    if args.command == "refund":
+        from desk.workflow.cli import make_services, run_refund
+        return run_refund(args, console, lambda a: make_services(a, llm, toolbox_factory()))
     if args.command == "ask" and args.tools:
         return run_tools(args, llm, settings, console, on_retry, sleep, toolbox_factory())
     if args.command == "tool-selection":

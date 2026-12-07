@@ -819,13 +819,162 @@ sandbox". The live check will be added once Docker is available.
 know the agent's run ID. The audit log and the session log do. With `--local-tools`, the ledger row carries the
 run ID.
 
+## Challenge 11: Durable workflows with a human in the loop
+
+```powershell
+desk refund submit "message" --request-id TICKET-1 [--run]   # queue a refund request (once per request id)
+desk refund worker [--once] [--escalate-hours 24]            # execute queued runs and runs whose worker died
+desk refund pending                                          # approvals waiting for a person
+desk refund approve RUN --by "Name (role)" [--amount 8500] [--note "..."]
+desk refund reject RUN --by "Name (role)" [--note "..."]
+desk refund timeline RUN                                     # every transition of a run, in order
+desk refund serve --port 8780                                # the same decisions over HTTP (DESK_APPROVER_TOKEN)
+desk refund replay RUN --from notify_draft_1 --prompt notify_draft=new_prompt.txt --run
+```
+
+The refund process is an explicit workflow. **The code owns the order of the steps, and the model only makes the
+judgement inside a step.** The engine is my own SQLite state table,
+[`desk/workflow/engine.py`](desk/workflow/engine.py), stored in `.desk/workflows.db`. A workflow is a plain Python
+function. Anything that has to survive a crash goes through the context:
+
+| Call | What it does |
+|---|---|
+| `ctx.step(name, fn)` | Runs `fn` once and checkpoints its JSON output. When the function runs again, the stored output comes back without calling `fn`. Errors are retried with exponential backoff (1 s, 2 s, ...), and each retry is recorded. |
+| `ctx.parallel({...})` | Runs several steps at the same time on threads. Each one is checkpointed on its own. |
+| `ctx.effect(name, key, fn)` | Runs a side effect at most once per idempotency key. The same key is also passed to the downstream system, so that system de-duplicates as well. |
+| `ctx.wait_for_approval(req)` | Parks the run as `waiting` and frees the worker. A decision recorded later re-queues the run, and the next run of the function gets past this point with that decision. |
+
+**Resuming means re-running.** The worker calls the function from the top. Steps that already have a checkpoint
+return at once, and execution continues at the first step without one. A worker holds a run under a lease
+(120 s, renewed at each step). When a worker dies, its lease expires and any worker can take the run over.
+
+Tables: `runs` (status, input, result, request key, worker, lease), `steps` (checkpoints), `effects` (idempotency
+key to result), `approvals` (what is waiting for whom, and the decision), `events` (every transition, which gives
+the timeline).
+
+### The refund workflow ([`desk/workflow/refund.py`](desk/workflow/refund.py))
+
+| Step | Pattern | What it does |
+|---|---|---|
+| `classify` | prompt chaining | The model reads the message and returns `{intent, order_id, reason, reason_detail, items, requested_amount}` as structured output. The run ends as `rejected` if the message is not a refund request or has no order ID. |
+| `fetch_order` | | `get_order`. An unknown order ends the run as `rejected`. |
+| `fraud_check` ‖ `policy_check` | **parallelisation** | These two run at the same time. **Fraud** is deterministic, with no model: an order already fully refunded (high), earlier refunds on the order, other open requests for the same order, a damage or return refund on an order that was never delivered, a request above the order total. **Policy** is retrieval plus the model: the search query is chosen by code from the reason category, and the model returns `{eligible, rule, refund_basis, citations}`. |
+| `compute_amount` | | The model writes an arithmetic expression (for example `3 * 4350 * (1 - 0.25)`). `safe_eval` computes it. Code then caps the result at the order total minus earlier refunds, and at the amount the customer asked for. |
+| `route` | **routing** (in code) | `reject` if not eligible or fraud is high. **auto** up to ₹5,000. **Customer Operations Manager** up to ₹50,000. **Finance Director** above that. Medium fraud always goes to a person. The thresholds come from the Refunds and Approvals policy. |
+| `approval` | human in the loop | Pauses. The approver can **approve**, **reject** or **approve with an edited amount**, which must be above 0 and at most the remaining order total and the approver's limit. A decision is final: a second decision is refused. |
+| `execute_refund` | side effect | `ledger.refund(..., idempotency_key="refund:<run>")`. A replay reuses the original run's key, so it can never pay again. |
+| `notify_draft_n` → `notify_critique_n` | **evaluator-optimiser** | The model drafts the email from a fact sheet. The critique runs `check_draft` (real order, right recipient, no placeholders) plus an exact-amount check, plus a model reviewer that checks the draft against the facts. The draft is revised with the listed problems at most **2 times**. A draft that still fails is saved with `Status: ... NEEDS REVIEW`. |
+| `save_email` | side effect | Writes `outbox/refund-<run>.md` (a draft, never sent), once per key. |
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof ([`tests/test_ch11.py`](tests/test_ch11.py)) |
+|---|---|---|
+| Refund workflow: classify, fetch, policy RAG, amount, route auto / human / reject, execute (mock), notify | [`refund.py`](desk/workflow/refund.py) | `test_small_refund_is_auto_approved_and_paid_once`, `test_large_refund_goes_to_the_finance_director`, `test_ineligible_or_not_a_refund_is_rejected` |
+| A durable engine (own state table) | [`engine.py`](desk/workflow/engine.py) | `test_steps_are_checkpointed_and_not_rerun`, `test_an_expired_lease_is_taken_over_by_another_worker` |
+| Prompt chaining, routing, parallelisation (fraud and policy at the same time), evaluator-optimiser (max 2 revisions) | see the table above | `test_fraud_and_policy_checks_run_in_parallel`, `test_fraud_signals_route_or_reject`, `test_evaluator_optimiser_revises_then_stops_after_two_revisions` |
+| Pause at approval; the decision arrives later through the CLI or a web endpoint; approve, reject, edit the amount | `wait_for_approval`, `Engine.decide`, `desk refund approve/reject`, `make_app` | `test_decisions_are_validated_and_final`, `test_web_endpoint_records_decisions`, `test_cli_submit_approve_timeline`, `test_rejected_by_the_approver_pays_nothing_and_says_so` |
+| Idempotency keys on side effects | `ctx.effect` + `Ledger.refund(idempotency_key=)` + one run per `--request-id` | `test_ledger_idempotency_key_never_pays_twice`, `test_crash_after_paying_before_the_checkpoint_does_not_pay_twice`, `test_same_request_id_gives_the_same_run` |
+| Per-step retries with backoff | `Context.step(retries, backoff)` | `test_retries_with_exponential_backoff_then_failure` |
+| Every state transition recorded | `events` table, `format_timeline` | `test_timeline_prints_every_transition` |
+| Code caps what the model computes | `compute_amount` | `test_amount_is_capped_by_code_not_by_the_model` |
+| Stretch: escalate after 24 hours with no decision | `Engine.escalate_overdue` (the worker checks it on each poll) | `test_unanswered_approvals_escalate_once_after_24_hours` |
+| Stretch: replay from a checkpoint with a changed prompt | `Engine.replay`, `ctx.prompt` | `test_replay_from_a_checkpoint_with_a_changed_prompt_never_pays_again`, `test_replay_after_an_approval_keeps_the_decision` |
+
+### Done when (live, Claude Sonnet 5.5 on Bedrock)
+
+**Kill the worker while it waits for approval, restart, approve: the refund executes exactly once.**
+
+- **The request:** "Two of the three MS-PWR-0653 on MS-10441 are still sealed, please refund them", with
+  request id `ticket-ch11-kill-3`.
+- **Worker 1** (pid 8868):
+  - ran `classify` → `fetch_order` → (`fraud_check` ‖ `policy_check`) → `compute_amount` (`2 * 7800` =
+    **₹15,600**) → `route`;
+  - the route was "above ₹5,000, Customer Operations Manager", so the run parked as `waiting`.
+- **The kill:** worker 1 was stopped. `desk refund pending` showed the run waiting in the database with no worker
+  alive.
+- **Restart and approve:** a new worker (pid 26032) was started, then `desk refund approve RUN --by "Asha Rao
+  (Customer Operations Manager)"`.
+- **What worker 2 did:** claimed the run and **skipped every step that had a checkpoint**. The timeline shows no
+  second `classify` or `policy_check`. It ran `execute_refund` with key `refund:wf-20261207-221903-ef01ee`, then
+  drafted the email.
+- **The ledger:** exactly one row, ₹15,600, with that key.
+
+**Crash after paying but before the checkpoint**, the dangerous window. This is not in the spec, but it is the
+case idempotency keys exist for:
+
+- **Setup:** `DESK_WF_CRASH=after_payment` kills the worker right after `ledger.refund` returns. The request was
+  5 unopened units on MS-10456, auto-approved at ₹1,900.
+- **After the crash:** the run was left as `running`, the ledger had 1 row, and there was no checkpoint.
+- **Recovery:** after the 120 s lease, a second worker logged `lease_expired` and re-ran `execute_refund`. The
+  ledger saw the same key and returned the first refund with `duplicate: true`.
+- **Result:** still **one ₹1,900 row**, and the run completed.
+
+**The same request submitted 10 more times** (`--request-id ticket-ch11-kill-3 --run`): all 10 calls returned
+"already submitted (same request id) - status completed", and MS-10441 still has one refund row. In Ch10, the same
+experiment with the agent paid ₹6,900 ten more times.
+
+**Ten runs of the same request take the same step order.**
+
+- **Setup:** the MS-10441 request was submitted 10 times concurrently, each with its own database and ledger, then
+  each run was approved and finished.
+- **Pipeline:** all 10 took `classify > fetch_order > (fraud ‖ policy) > compute_amount > route > approval >
+  execute_refund > notify > save_email`.
+- **Outputs:** all 10 had the same classification (`return_unopened`), eligibility and amount (₹15,600), and each
+  paid once. The expression was written two ways (`2 * 7800` and `2 * 7800 * (1 - 0)`) but evaluated the same.
+- **The one difference:** 9 runs passed the email critique on the first draft and 1 needed a second draft. That
+  loop length is the evaluator's decision, bounded at 2 revisions.
+- **Compared with Ch10:** the free agent took **9 different step sequences in 10 runs** on a similar refund task.
+
+**The edit-the-amount path works.**
+
+- **The request:** return 3 opened MS-PWR-0871 on MS-10430. The policy check applied the 2026 returns update
+  (25% restocking fee for opened items), giving `3 * 4350 * (1 - 0.25)` = **₹9,787.50**. That is above ₹5,000, so
+  it went to the manager.
+- **Decisions over HTTP** (`desk refund serve`, `DESK_APPROVER_TOKEN` set):
+  - no token: **401**;
+  - amount ₹30,000: **409** ("at most ₹26,100.00");
+  - approve with amount **₹8,500** and a note: **200**;
+  - a second decision: **409** ("already decided").
+- **The result:** the ledger paid **₹8,500**, and the email says ₹8,500.00.
+
+**You can print a timeline for any run.** `desk refund timeline RUN` prints each event with its time offset, the
+worker that did it, attempts, timing and a summary of each step's output. The kill test's timeline shows the
+handover: worker 8868 up to `running -> waiting`, the CLI process recording `decision_received`, then worker
+26032 from `queued -> running` to `completed`.
+
+**Stretch: replay with a changed prompt.**
+
+- **The replay:** `desk refund replay <kill-test run> --from notify_draft_1 --prompt
+  notify_draft=draft_prompt_v2.txt --run`, where v2 adds "under 90 words".
+- **What was kept:** every checkpoint before the email, and the manager's decision.
+- **What happened:** the refund showed `effect_skipped` (same key, no second payment). The new email passed review
+  on its first draft.
+
+### What the real runs changed
+
+- **The policy query is chosen by code.**
+  - **Before:** the first real run searched with the customer's words ("1 HP dewatering pump ... cracked casing").
+    That retrieved five catalog rows and no policy, so the request was declined as "no policy clearly allows this".
+  - **Now:** the query comes from the reason category. A damage claim retrieves `damaged-or-incorrect-shipments.md`.
+    Re-run, the same pump request was declined for the right reason: damage must be reported within 48 hours of
+    delivery, and this report came 7 days later.
+- **The payment terms are a fact, not an instruction.**
+  - **Before:** the draft prompt told the writer to say "processed to the original payment method within 7 business
+    days", but the critic only saw the fact sheet, so it rejected every draft for "an invented timeline". All 3
+    drafts failed and the email was saved as NEEDS REVIEW.
+  - **Now:** the payment terms are in the fact sheet the writer and the critic share, and the drafts pass.
+- **A replay keeps the human decision.** The first live replay asked the manager again. Now a decision made before
+  the replayed step is copied over like any other checkpoint.
+
 ## Project layout
 
 ```
 desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
                  OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline,
                  tools and one-round tool calling, the agent loop, context engine and customer memory,
-                 action ledger; desk/harness/: permissions, hooks, sandbox, skills, sessions)
+                 action ledger; desk/harness/: permissions, hooks, sandbox, skills, sessions;
+                 desk/workflow/: the durable workflow engine and the refund workflow)
 skills/          agent skills (SKILL.md + scripts), discovered at start
 AGENTS.md        project instructions loaded into the agent's system prompt
 permissions.json the agent's tool permission policy

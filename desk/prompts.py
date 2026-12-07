@@ -163,3 +163,44 @@ date or invoice for an order; process or fee for a return) are part of that requ
 - Order IDs look like MS-12345; write them with the hyphen even if the customer left it out.
 - Dates: use the email's Date header to resolve relative dates such as "by Friday".
 - If something is unclear, make the best reading of the email and lower `confidence`."""
+
+
+# --- Challenge 11: the refund workflow. Code decides the order of steps; these prompts only do the judgement
+# --- inside one step each.
+
+WF_CLASSIFY_PROMPT = """\
+You read one customer message sent to Meridian Supply Co. (a B2B distributor of industrial supplies in India) \
+and classify it. Fill every field of the schema from the message only.
+- intent is "refund" when the customer asks for money back or a credit for an order (damaged, wrong or missing \
+goods, a return, a late delivery, a price error, a cancelled order). Anything else is "other".
+- order_id: the Meridian order ID (MS-12345, written with the hyphen) or null if none is given.
+- requested_amount: the rupee amount the customer asks for, or null if they do not name one.
+- items: the products or lines the refund is about, in the customer's words ("all of it" if the whole order)."""
+
+WF_POLICY_PROMPT = """\
+You decide whether a refund request is allowed under Meridian Supply Co.'s written policies. You are given the \
+classified request, the order record, the number of days since delivery and policy excerpts. Use only the \
+excerpts. If two excerpts conflict, follow the one with the later effective date.
+- eligible: true only if a policy clearly allows a refund or credit for this reason at this time.
+- rule: one sentence stating the rule you applied, with any fee or limit (for example a restocking fee).
+- refund_basis: how the amount should be worked out under that rule, in words (which lines, which fee).
+- citations: the excerpt ids you relied on."""
+
+WF_AMOUNT_PROMPT = """\
+You work out a refund amount. Return a single arithmetic expression over the order's numbers (no words, no \
+currency symbols; + - * / and parentheses only) that applies the policy's refund basis to the lines the \
+customer's refund is about, and a one-line explanation. Do not apply approval limits: those are handled \
+elsewhere. Example expression: (4 * 1380 + 2 * 999) * 0.75"""
+
+WF_DRAFT_PROMPT = """\
+You write a short, plain email from Meridian Supply Co. Customer Operations to a business customer about \
+their refund request. Use only the facts given. State the order ID (MS-xxxxx) and the exact amount in rupees \
+as given (₹ with Indian digit grouping, e.g. ₹6,900.00). If the refund was paid, state the payment fact as given, \
+without changing its meaning. If it was declined, say why in one or two sentences, citing \
+the rule. No placeholders, no promises beyond the facts, sign off as "Customer Operations, Meridian Supply Co."."""
+
+WF_CRITIQUE_PROMPT = """\
+You review a draft customer email against the facts it must convey. Reply ok=true only if it: names the right \
+order ID; states the exact amount given (or none, for a declined request); states the outcome correctly \
+(paid / declined) and does not promise anything that did not happen; is polite and under 180 words; contains \
+no placeholders. Otherwise list each problem in one short sentence."""
