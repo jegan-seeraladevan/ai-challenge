@@ -47,6 +47,8 @@ from desk.retrieval import CONFIG_FILE, Pipeline, RetrievalConfig, load_config, 
 from desk.agent import Agent, Budget, format_step
 from desk.context import ContextConfig, ContextEngine
 from desk.memory import MemoryStore
+from desk.harness.permissions import MODES, Permissions, PolicyError, StaticApprover, TerminalApprover
+from desk.ledger import Ledger
 from desk.tool_calling import first_tools, run_one_round
 from desk.tools import ToolBox, ToolError
 from desk.retry import DeskError, StreamInterrupted
@@ -185,7 +187,7 @@ def build_parser():
 
     b = Budget()
     ag = sub.add_parser("agent", help="run the agent loop on a task: tools until done, within limits")
-    ag.add_argument("task", help="the task, in quotes")
+    ag.add_argument("task", nargs="?", help="the task, in quotes (omit with --resume)")
     ag.add_argument("--max-steps", type=int, default=b.max_steps, help=f"model calls (default {b.max_steps})")
     ag.add_argument("--max-run-tokens", type=int, default=b.max_tokens, help=f"tokens for the whole run (default {b.max_tokens:,})")
     ag.add_argument("--max-cost", type=float, default=b.max_cost, help=f"estimated USD for the whole run (default {b.max_cost:.2f})")
@@ -204,6 +206,17 @@ def build_parser():
     ag.add_argument("--no-cache", action="store_true", help="do not mark the stable prefix for prompt caching")
     ag.add_argument("--memory", default=".desk/memory.db", help="long-term customer memory (default .desk/memory.db)")
     ag.add_argument("--no-memory", action="store_true", help="no long-term memory tools")
+    ag.add_argument("--no-harness", action="store_true", help="no permissions, hooks, skills or session log (Ch 9)")
+    ag.add_argument("--mode", choices=MODES, help="permission mode (default: the one in --permissions)")
+    ag.add_argument("--permissions", default="permissions.json", help="tool permission policy")
+    ag.add_argument("--approve", choices=["ask", "yes", "no"], default="ask",
+                    help="who answers 'ask' decisions: the terminal (default), or always yes / no")
+    ag.add_argument("--resume", metavar="RUN_ID", help="continue a killed run from runs/RUN_ID/events.jsonl")
+    ag.add_argument("--skills", default="skills", help="folder of skills (each a SKILL.md)")
+    ag.add_argument("--instructions", default="AGENTS.md", help="project instructions loaded at start")
+    ag.add_argument("--ledger", default=".desk/ledger.db", help="where cancellations and refunds are recorded")
+    ag.add_argument("--audit-log", default="logs/audit.jsonl", help="audit-log hook output")
+    ag.add_argument("--sandbox-image", default="python:3.12-slim", help="Docker image for run_code")
     _add_common_options(ag)
 
     mem = sub.add_parser("memory", help="audit the long-term customer memory")
@@ -400,9 +413,9 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     if args.command == "tool-selection":
         return run_tool_selection(args, llm, console, sleep, toolbox_factory())
     if args.command == "agent" and args.local_tools:
-        return run_agent(args, llm, settings, console, on_retry, sleep, toolbox_factory())
+        return run_agent(args, llm, settings, console, on_retry, sleep, toolbox_factory(), input_fn=input_fn)
     if args.command == "agent":
-        return run_mcp_agent(args, llm, settings, console, on_retry, sleep, mcp_factory)
+        return run_mcp_agent(args, llm, settings, console, on_retry, sleep, mcp_factory, input_fn)
     if args.command == "ask":
         return run_ask(args, llm, settings, console, on_retry, sleep, retrieval)
     if args.command == "extract":
@@ -448,20 +461,20 @@ def run_mcp_tools(args, console, mcp_factory):
     return 0
 
 
-def run_mcp_agent(args, llm, settings, console, on_retry, sleep, mcp_factory):
+def run_mcp_agent(args, llm, settings, console, on_retry, sleep, mcp_factory, input_fn=input):
     toolbox = _open_mcp(args, console, mcp_factory)
     if toolbox is None:
         return 2
     try:
         servers = ", ".join(f"{n} ({i['tools']} tools, {i['protocol']})" for n, i in toolbox.server_info.items())
         console.out(f"MCP servers: {servers}")
-        return run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=True)
+        return run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=True, input_fn=input_fn)
     finally:
         toolbox.close()
 
 
 # --- Challenge 7 ----------------------------------------------------------------------------------
-def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=False):
+def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=False, input_fn=input):
     budget = Budget(args.max_steps, args.max_run_tokens, args.max_cost, args.timeout)
     if min(budget.max_steps, budget.max_tokens) < 1 or budget.max_cost <= 0 or budget.timeout_seconds <= 0:
         console.err("Configuration error: limits must be positive")
@@ -469,7 +482,19 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
     if not prepared:  # Challenge 7: built-in tools
         from desk.carriers import MockSwiftLineServer, SwiftLineClient  # GLUE (Break-it: third-party capability)
         carrier = SwiftLineClient(MockSwiftLineServer(toolbox.db_path), os.getenv("SWIFTLINE_API_KEY", "test-key"))
-        toolbox.add_agent_tools(outbox=args.outbox, todo=args.todo, carrier=carrier)
+        ledger = None if getattr(args, "no_harness", True) else Ledger(args.ledger)
+        toolbox.add_agent_tools(outbox=args.outbox, todo=args.todo, carrier=carrier, ledger=ledger)
+    harness = None
+    if not getattr(args, "no_harness", True):  # Challenge 10
+        try:
+            harness = build_harness(args, toolbox, input_fn, console)
+        except PolicyError as exc:
+            console.err(f"Configuration error: {exc}")
+            return 2
+        toolbox = harness.wrap(toolbox)
+    if not args.task and not getattr(args, "resume", None):
+        console.err("Configuration error: give a task, or --resume RUN_ID")
+        return 2
     console.out(f"Agent | model: {settings.model} | tools: {', '.join(toolbox.tools)}")
     console.out(f"Limits: {budget.max_steps} steps, {budget.max_tokens:,} tokens, ${budget.max_cost:.2f}, "
                 f"{budget.timeout_seconds:.0f}s")
@@ -484,11 +509,26 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
                     f"{'on' if config.cache else 'off'} | memory {'off' if memory is None else args.memory}")
     else:
         console.out("Context: off (Challenge 8 behaviour)")
+    if harness:
+        console.out(f"Harness: mode {harness.permissions.mode} | approvals {args.approve} | skills "
+                    f"{', '.join(harness.skills.skills) or '-'} | sandbox "
+                    f"{'docker' if harness.sandbox and harness.sandbox.docker else 'unavailable (no Docker)'} | "
+                    f"instructions {args.instructions}")
     console.out("")
     agent = Agent(llm, toolbox, settings, budget, todo=args.todo, sleep=sleep, on_retry=on_retry,
-                  on_step=lambda s: console.err(format_step(s)), context=context)
+                  on_step=lambda s: console.err(format_step(s)), context=context, harness=harness)
     try:
-        run = agent.run(args.task)
+        if getattr(args, "resume", None):
+            from desk.harness.session import find_session
+            try:
+                session = find_session(args.resume)
+            except FileNotFoundError as exc:
+                console.err(f"Error: {exc}")
+                return 2
+            console.out(f"Resuming {args.resume} from {session.path} ({len(session.events())} events)\n")
+            run = agent.resume(session)
+        else:
+            run = agent.run(args.task)
     except DeskError as exc:
         console.err(describe_failure(exc))
         return 1
@@ -501,8 +541,36 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
                 + (f"\ncache read: {run.cache_read_tokens:,} | cache write: {run.cache_write_tokens:,} | compactions: "
                    f"{context.compactions} | results cleared: {context.cleared} | stored: {context.offloaded} | "
                    f"tools loaded: {', '.join(context.loaded) or '-'}" if context else "")
+                + (f"\nharness: {_harness_line(harness)}" if harness else "")
+                + (f"\nsession: {run.run_id} (resume with: desk agent --resume {run.run_id})" if agent.session else "")
                 + (f"\ntrace: {run.trace_path}" if run.trace_path else ""))
     return 0
+
+
+# --- Challenge 10 ---------------------------------------------------------------------------------
+def build_harness(args, toolbox, input_fn, console):
+    from desk.harness import Harness
+    from desk.harness.hooks import AuditLog, NormaliseOrderIds, VerifyBeforeFinish
+    from desk.harness.sandbox import DockerSandbox
+    from desk.harness.skills import Skills
+    def project_file(path):  # relative to the working folder, else the repo's own copy
+        own = Path(__file__).resolve().parents[1] / path
+        return str(own) if not Path(path).exists() and own.exists() else path
+    permissions = Permissions.load(project_file(args.permissions), args.mode)
+    if args.approve == "ask":
+        approver = TerminalApprover(input_fn=input_fn, out=console.err)
+    else:
+        approver = StaticApprover(args.approve == "yes")
+    db_path = str(getattr(toolbox, "db_path", "data/orders.db"))
+    return Harness(permissions, approver, [NormaliseOrderIds(), AuditLog(args.audit_log), VerifyBeforeFinish(db_path)],
+                   skills=Skills(project_file(args.skills)), sandbox=DockerSandbox(image=args.sandbox_image),
+                   instructions=project_file(args.instructions), ledger=getattr(toolbox, "ledger", None), db_path=db_path)
+
+
+def _harness_line(harness):
+    s = harness.summary()
+    return (f"mode {s['mode']} | asked {s['asked']} | denied {s['denied']} | blocked {s['blocked']} | "
+            f"drafts {len(s['drafts'])} | verification {s['verification']}")
 
 
 # --- Challenge 9 ----------------------------------------------------------------------------------

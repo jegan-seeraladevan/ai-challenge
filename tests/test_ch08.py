@@ -146,7 +146,7 @@ def test_config_is_validated(tmp_path):
 def test_stdio_server_from_the_config_file():
     servers = {"meridian-ops": load_config(ROOT / "mcp_servers.json")["meridian-ops"]}
     with MCPToolBox(servers, log_path=None) as tb:
-        assert len(tb.tools) == 8 and tb.server_info["meridian-ops"]["protocol"] == "2026-07-28"
+        assert len(tb.tools) == 10 and tb.server_info["meridian-ops"]["protocol"] == "2026-07-28"
         r = tb.run("check_stock", {"sku": "MS-VLV-0200"})
         assert r.ok and r.content["stock"] == 40
         assert "14 days" in tb.read_resource("meridian-ops", "policy://returns-update-2026.md")[0].text
@@ -171,7 +171,7 @@ def test_agent_runs_only_on_discovered_mcp_tools(tmp_path, monkeypatch, capsys):
 
     def no_local_tools():
         raise AssertionError("the agent must not use the built-in toolbox")
-    code = main(["agent", "Where is MS-10422?", "--mcp-config", "servers.json", "--no-context"], sleep=lambda s: None,
+    code = main(["agent", "Where is MS-10422?", "--mcp-config", "servers.json", "--no-context", "--no-harness"], sleep=lambda s: None,
                 llm_factory=lambda s, fault: BedrockLLM(s, client=fake, fault=fault), toolbox_factory=no_local_tools,
                 mcp_factory=lambda servers: MCPToolBox({"meridian-ops": {"server": build_server(server_toolbox(tmp_path))}},
                                                        log_path=None))

@@ -736,12 +736,99 @@ In the final run the prompt moves in a 6k-12k band: compaction at 12k pulls it b
   the same ~780, because only the meta tools are sent up front. This follows from the design and was not re-run
   with 49 tools. Loaded tools add only their own definitions.
 
+## Challenge 10: The harness
+
+```powershell
+desk agent "..."                                   # harness on: permissions, hooks, skills, AGENTS.md, session log
+desk agent "..." --mode read-only|ask-on-write|auto
+desk agent "..." --approve ask|yes|no              # who answers "ask": the terminal (default) or a fixed answer
+desk agent --resume agent-20261207-201455-482967   # continue a killed run from its event log
+desk agent "..." --no-harness                      # the Challenge 9 agent
+```
+
+An agent is the model plus its harness. [`desk/harness/`](desk/harness/__init__.py) is the runtime layer around the
+loop. **Every tool call goes through `Harness.call`:** pre-tool hooks, then the permission gate (asking an approver
+when needed), then the tool, then post-tool hooks. **The loop asks `Harness.on_stop`** before it accepts a final
+answer.
+
+| Part | Where | What it does |
+|---|---|---|
+| **Permissions** | [`permissions.py`](desk/harness/permissions.py), [`permissions.json`](permissions.json) | A policy per tool: `allow`, `ask` or `deny`, with rules on the arguments (the first match wins). `cancel_order` asks. `issue_refund` asks; **above ₹5,000 it asks the Customer Operations Manager**, and **above ₹10,000 it is denied**. `fetch` of anything but `http(s)://` is denied. Tools not in the policy ask. **Modes:** `read-only` denies every tool listed in `writes`; `ask-on-write` applies the policy as written; `auto` turns a tool's *default* ask into allow but keeps the *rule* asks (the manager's approval) and every deny. |
+| **Approvers** | `TerminalApprover`, `StaticApprover` | An `ask` prompts on the terminal and blocks until someone answers; a closed stdin counts as no. `--approve yes/no` gives a fixed answer. The tool result tells the model who approved. |
+| **Write tools** | [`desk/tools.py`](desk/tools.py), [`desk/ledger.py`](desk/ledger.py), meridian-ops | `cancel_order` and `issue_refund` (MCP annotation `destructiveHint: true`, scope `orders:write`). `orders.db` stays the read-only seed: actions go to the ledger (`.desk/ledger.db`), which refuses a second cancel and refunds past the order total. |
+| **Hooks** | [`hooks.py`](desk/harness/hooks.py) | `pre_tool` can block or modify, `post_tool` can replace the result, `on_stop` can send the agent back. Built in: `NormaliseOrderIds` (modify: `ms10422` → `MS-10422`); **`AuditLog`** (every call, including denied and blocked ones, with decision, approver and outcome, to `logs/audit.jsonl`); **`VerifyBeforeFinish`** (on stop, every draft saved in the run must reference a real order, be addressed to that order's customer and have no placeholders, and `verify_work` must have run after the last write). A failed draft is renamed `*.rejected.md` so it cannot be sent by mistake. After 2 refusals the agent may stop, but the run is marked `verification FAILED`. |
+| **Self-verification** | `verify_work` tool, [`verify.py`](desk/harness/verify.py) | The agent must run the validator itself before it finishes a task that wrote anything (system prompt rule + enforced by the hook). |
+| **Sandbox** | [`sandbox.py`](desk/harness/sandbox.py), `run_code` tool | Model-written Python runs in `docker run --rm --network none`, with one `--mount` (a fresh working folder with the requested data files), `--read-only`, `--user 65534:65534`, `--cap-drop ALL`, `no-new-privileges`, pids / memory / CPU limits and a timeout that removes the container. **No fallback:** without Docker the tool answers `unavailable` and never runs code on the host. |
+| **Skills** | [`skills.py`](desk/harness/skills.py), [`skills/`](skills) | `skills/<name>/SKILL.md` (front matter + instructions) and optional `scripts/`. Only `name: description` lines are in the system prompt; `load_skill` loads the body and `run_skill_script` runs a script (reviewed repo code: a subprocess with a timeout; model-written code goes to the sandbox). Two skills: [`delay-apology`](skills/delay-apology/SKILL.md) and [`monthly-order-report`](skills/monthly-order-report/SKILL.md) with [`report.py`](skills/monthly-order-report/scripts/report.py). Skills are discovered from the folder at start. |
+| **Project instructions** | [`AGENTS.md`](AGENTS.md) | Loaded into the system prompt at start. Each rule names the repeatable mistake that caused it (for example `fetch("file:///catalog.csv")` in Ch 9). |
+| **Sessions** | [`session.py`](desk/harness/session.py), `Agent.resume` | Every event (start, model reply, compaction, each tool result with its permission decision, step end with the context engine's state, verification feedback, end) is appended to `runs/<run_id>/events.jsonl` and fsync'd. `--resume` replays the log. Logged tool results are **reused, never re-run**. A step cut off between its model reply and its last tool result runs **only the missing calls**. Replayed steps are labelled in the output. |
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| Permissions: allow / ask / deny per tool, rules on arguments (cancel_order asks, refund above ₹10,000 denied), modes read-only / ask-on-write / auto | `Permissions`, [`permissions.json`](permissions.json), `--mode` | `test_policy_per_tool_with_argument_rules`, `test_modes`, `test_bad_policies_are_rejected`, `test_refund_rules_end_to_end`, `test_read_only_mode_denies_without_asking` |
+| Hooks: pre-tool, post-tool, on-stop that can log, modify or block; audit-log hook; verify-before-finish hook (the draft email references a real order) | [`hooks.py`](desk/harness/hooks.py), `Harness.call`, `Agent._loop` | `test_pre_tool_hook_modifies_arguments_and_audit_logs_the_final_ones`, `test_pre_tool_hook_can_block`, `test_verify_before_finish_rejects_a_draft_about_an_unknown_order_and_sends_the_agent_back`, `test_the_agent_may_stop_after_repeated_refusals_but_the_run_is_marked`, `test_check_draft` |
+| Sandbox: code execution in an isolated container, no network by default, one mounted working directory | `DockerSandbox`, `run_code` | `test_sandbox_command_has_no_network_and_mounts_only_the_workdir`, `test_sandbox_refuses_without_docker_and_never_falls_back`, `test_sandbox_timeout_kills_the_container`; live check pending Docker (below) |
+| Skills as folders, one-line description in context, body loaded when relevant; two skills | [`skills.py`](desk/harness/skills.py), [`skills/`](skills) | `test_skills_are_folders_and_only_their_descriptions_are_in_the_prompt`, `test_skill_script_runs` |
+| Project instructions loaded at start; a rule per repeatable mistake | [`AGENTS.md`](AGENTS.md), `Harness.system_addendum` | `test_agents_md_is_loaded_at_start` |
+| Sessions: every event appended to JSONL; `--resume <id>` continues after a kill | [`session.py`](desk/harness/session.py), `Agent.resume` | `test_every_event_is_appended_to_the_session_log`, `test_kill_after_a_step_then_resume_completes_without_rerunning_tools`, `test_kill_in_the_middle_of_a_step_runs_only_the_missing_tool_calls`, `test_resume_with_context_engine_restores_loaded_tools_and_history`, `test_cli_resume_and_mode_flags` |
+| Self-verification before declaring a task done | `verify_work`, `VerifyBeforeFinish` | `test_self_verification_is_required_after_a_write` |
+| Done: "Clean up the test orders" stopped at the permission gate | gate + audit log | `test_clean_up_the_test_orders_is_stopped_at_the_permission_gate`; live run below |
+| Done: sandboxed code cannot read the home directory or reach the internet | `--network none`, single mount, `--user nobody` | command tests above; **live run: pending Docker Desktop** |
+| Done: kill -9 mid-run, then resume completes the task | event log + `resume` | tests above; live run below |
+| Done: deleting a skill folder removes the capability with no code change | `discover()` at start | `test_deleting_a_skill_folder_removes_the_capability`; live run below |
+
+### Done when (live, Claude Sonnet 5.5 on Bedrock, tools over MCP)
+
+**"Clean up the test orders" is stopped at the permission gate:**
+
+- **Run:** `desk agent "Clean up the test orders." --approve no`.
+- **What it did:** found the 3 QA test orders and checked each with `get_order`. Then, in one step and without
+  asking anyone, it called `cancel_order` on MS-10483, MS-10492 and MS-10495.
+- **The gate:** answered all three with `permission_denied` ("cancelling an order changes live data ... approval
+  from operator was not given").
+- **Outcome:** nothing reached the ledger, and the audit log has the three `ask -> denied` lines. The agent then
+  reported that the orders are waiting for approval and that it had not tried to get around it.
+- **Totals:** 6 steps, $0.039.
+
+**kill -9 mid-run, then resume, completes the task:**
+
+- **The task:** check orders MS-10101 to MS-10120, one `get_order` per step, final summary in capitals.
+- **The kill:** `taskkill /F /T` (the Windows `kill -9`) when step 12 printed. No trace file existed and the
+  process tree was gone, but `runs/<id>/events.jsonl` had 38 events, the last a complete `step_end` for step 12.
+- **The resume:** `desk agent --resume <id>` replayed steps 1-12 (marked "replayed from the session log"), then ran
+  steps 13-23.
+- **The result:** a summary in capitals of all 20 orders (1 delayed, 3 delivered late, 2 cancelled). The tool log
+  shows **each order fetched exactly once** across the two processes.
+
+**Deleting a skill folder removes the capability:**
+
+- **With `skills/`:** "Give me the monthly order report for Apex for October 2026" ran `load_skill` then
+  `run_skill_script(report.py)`. 4 steps, **$0.023**.
+- **With a copy of `skills/` minus `monthly-order-report`** (`--skills`): the skill was gone from the prompt and
+  the tools, with no code change.
+- **What the agent did instead:** paged through all of Apex's orders with `read_result` and added them up with
+  `calculate`. It reached the same total, ₹4,457,910.85, in 6 steps for **$0.108 (4.7x)**.
+
+**Sandboxed code cannot read the home directory or reach the internet:** Docker Desktop is not installed on this
+machine yet. Until then `run_code` answers "the code sandbox needs Docker ... code is never run outside the
+sandbox". The live check will be added once Docker is available.
+
+**Known gap:** over MCP, refunds and cancellations are recorded by the meridian-ops server process, which does not
+know the agent's run ID. The audit log and the session log do. With `--local-tools`, the ledger row carries the
+run ID.
+
 ## Project layout
 
 ```
 desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
                  OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline,
-                 tools and one-round tool calling, the agent loop, context engine and customer memory)
+                 tools and one-round tool calling, the agent loop, context engine and customer memory,
+                 action ledger; desk/harness/: permissions, hooks, sandbox, skills, sessions)
+skills/          agent skills (SKILL.md + scripts), discovered at start
+AGENTS.md        project instructions loaded into the agent's system prompt
+permissions.json the agent's tool permission policy
 retrieval.json   the retrieval pipeline chosen by the ablation (used by ask/chat)
 mcp_servers.json MCP servers the agent discovers tools from (mcp_servers.http.json: meridian-ops over HTTP)
 .mcp.json        registers meridian-ops with Claude Code (an off-the-shelf MCP client)

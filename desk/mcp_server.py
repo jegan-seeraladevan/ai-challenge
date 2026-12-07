@@ -68,7 +68,8 @@ def _default_toolbox():
     from desk.cli import _default_toolbox as desk_toolbox
     tb = desk_toolbox()
     carrier = SwiftLineClient(MockSwiftLineServer(tb.db_path), os.getenv("SWIFTLINE_API_KEY", "test-key"))
-    return tb.add_agent_tools(outbox="outbox", carrier=carrier)
+    from desk.ledger import Ledger
+    return tb.add_agent_tools(outbox="outbox", carrier=carrier, ledger=Ledger(os.getenv("DESK_LEDGER", ".desk/ledger.db")))
 
 
 def build_server(toolbox=None, *, token_verifier=None, resource_url=None, policies_dir=None):
@@ -147,6 +148,22 @@ def build_server(toolbox=None, *, token_verifier=None, resource_url=None, polici
                     subject: Annotated[str, Field(description=field(DraftEmailArgs, "subject"))],
                     body: Annotated[str, Field(description=field(DraftEmailArgs, "body"))]) -> dict[str, Any]:
         return run("draft_email", {"to": to, "subject": subject, "body": body}, scope=WRITE)
+
+    if "cancel_order" in tb.tools:  # Challenge 10: side effects (recorded in the action ledger)
+        from desk.tools import CancelOrderArgs, IssueRefundArgs
+        destructive = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False,
+                                      open_world_hint=False)
+
+        @server.tool(description=d["cancel_order"], annotations=destructive, structured_output=True)
+        def cancel_order(order_id: Annotated[str, Field(description=field(CancelOrderArgs, "order_id"))],
+                         reason: Annotated[str, Field(description=field(CancelOrderArgs, "reason"))]) -> dict[str, Any]:
+            return run("cancel_order", {"order_id": order_id, "reason": reason}, scope=WRITE)
+
+        @server.tool(description=d["issue_refund"], annotations=destructive, structured_output=True)
+        def issue_refund(order_id: Annotated[str, Field(description=field(IssueRefundArgs, "order_id"))],
+                         amount: Annotated[float, Field(description=field(IssueRefundArgs, "amount"))],
+                         reason: Annotated[str, Field(description=field(IssueRefundArgs, "reason"))]) -> dict[str, Any]:
+            return run("issue_refund", {"order_id": order_id, "amount": amount, "reason": reason}, scope=WRITE)
 
     # --- resources: one per policy document -------------------------------------------------------
     folder = Path(policies_dir or ROOT / "data" / "policies")

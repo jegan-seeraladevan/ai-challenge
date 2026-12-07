@@ -100,6 +100,17 @@ class TrackShipmentArgs(_Args):  # GLUE (Break-it: third-party capability)
     tracking_no: str = Field(description="The carrier tracking number from get_order, e.g. SWI136984869.")
 
 
+class CancelOrderArgs(_Args):  # Challenge 10: a write tool, behind the permission gate
+    order_id: str = Field(description="The order to cancel, e.g. MS-10483.")
+    reason: str = Field(description="Why it is cancelled, as it should appear in the order notes.")
+
+
+class IssueRefundArgs(_Args):  # Challenge 10: a write tool, behind the permission gate
+    order_id: str = Field(description="The order the refund is for, e.g. MS-10249.")
+    amount: float = Field(description="Refund amount in INR, e.g. 2405.00. Must be worked out with calculate first.")
+    reason: str = Field(description="Why the refund is due, e.g. 'late delivery credit, delivery-delays policy'.")
+
+
 class TodoItem(_Args):
     task: str = Field(description="One step of the plan, short and concrete.")
     status: Literal["pending", "in_progress", "done"] = Field(description="Where this step stands.")
@@ -145,6 +156,14 @@ DESCRIPTIONS = {
         "Live tracking events from the carrier for one shipment: current status and every scan with time and "
         "location. Only SwiftLine Logistics is connected (tracking numbers starting SWI). Get the tracking "
         "number from get_order first."),
+    "cancel_order": (
+        "Cancel an order in the order system. This CHANGES live data and cannot be undone by Desk. Only pending "
+        "or processing orders can be cancelled. Every call goes through the permission gate: it may need a "
+        "person's approval or be refused."),
+    "issue_refund": (
+        "Issue a refund (or credit note) for an order. This MOVES MONEY and cannot be undone by Desk. The amount "
+        "must come from calculate, and refunds on one order may not exceed its total. Every call goes through "
+        "the permission gate: larger refunds need a manager's approval and some are refused."),
     "update_todo": (
         "Write or update your plan for the task as a checklist. Call it first with every step you intend to take, "
         "then again whenever a step is done or the plan changes, always sending the whole list."),
@@ -229,13 +248,18 @@ class ToolBox:
             Tool("search_policies", DESCRIPTIONS["search_policies"], SearchPoliciesArgs, self._search_policies),
         )}
 
-    def add_agent_tools(self, outbox="outbox", todo=False, carrier=None):
+    def add_agent_tools(self, outbox="outbox", todo=False, carrier=None, ledger=None):
         """Challenge 7: find_orders and draft_email (plus update_todo for the planning stretch, and
-        track_shipment when a carrier client is given)."""
+        track_shipment when a carrier client is given). Challenge 10: cancel_order and issue_refund when a
+        ledger (desk.ledger.Ledger) is given - orders.db stays the read-only seed, changes go to the ledger."""
         self.outbox = Path(outbox)
         self.todo = []
         extra = [Tool("find_orders", DESCRIPTIONS["find_orders"], FindOrdersArgs, self._find_orders),
                  Tool("draft_email", DESCRIPTIONS["draft_email"], DraftEmailArgs, self._draft_email)]
+        if ledger is not None:
+            self.ledger = ledger
+            extra += [Tool("cancel_order", DESCRIPTIONS["cancel_order"], CancelOrderArgs, self._cancel_order),
+                      Tool("issue_refund", DESCRIPTIONS["issue_refund"], IssueRefundArgs, self._issue_refund)]
         if carrier is not None:  # GLUE (Break-it: third-party capability)
             self.carrier = carrier
             extra.append(Tool("track_shipment", DESCRIPTIONS["track_shipment"], TrackShipmentArgs,
@@ -398,6 +422,22 @@ class ToolBox:
         path.write_text(f"To: {args.to.strip()}\nSubject: {args.subject.strip()}\nStatus: DRAFT - not sent\n\n"
                         f"{args.body.strip()}\n", encoding="utf-8")
         return {"saved_to": str(path), "sent": False, "note": "Draft saved for review. Nothing was sent."}
+
+    def _order_row(self, order_id):
+        return self._get_order(GetOrderArgs(order_id=order_id))  # raises not_found / invalid_arguments
+
+    def _cancel_order(self, args):
+        order = self._order_row(args.order_id)
+        if order["status"] not in ("pending", "processing", "delayed"):
+            raise ToolError("not_allowed", f"{order['id']} is {order['status']}; only pending, processing or "
+                                           f"delayed (not yet shipped) orders can be cancelled")
+        return self.ledger.cancel(order["id"], args.reason)
+
+    def _issue_refund(self, args):
+        order = self._order_row(args.order_id)
+        if args.amount <= 0:
+            raise ToolError("invalid_arguments", "the amount must be positive")
+        return self.ledger.refund(order["id"], round(args.amount, 2), args.reason, order["total"])
 
     def _update_todo(self, args):
         self.todo = [i.model_dump() for i in args.items]

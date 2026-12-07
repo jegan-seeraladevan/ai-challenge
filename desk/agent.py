@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
+from desk.tools import ToolResult
 from desk.prompts import AGENT_STOP_MESSAGE, AGENT_SYSTEM_PROMPT, AGENT_TODO_RULE
 from desk.usage import estimate_cost
 
@@ -65,6 +66,7 @@ class Step:
     cache_read: int = 0          # Challenge 9: prompt tokens read from the cache (included in input_tokens)
     cache_write: int = 0         # prompt tokens written to the cache (included in input_tokens)
     meter: dict | None = None    # system / tools / history / tool_results tokens of this step's prompt
+    replayed: bool = False       # Challenge 10: rebuilt from the session log on --resume (nothing re-run)
 
 
 @dataclass
@@ -94,14 +96,23 @@ def _key(name, tool_input):
 
 class Agent:
     def __init__(self, llm, toolbox, settings, budget=Budget(), *, today=None, todo=False, on_step=None,
-                 sleep=time.sleep, clock=time.monotonic, trace_dir="runs", on_retry=None, context=None):
+                 sleep=time.sleep, clock=time.monotonic, trace_dir="runs", on_retry=None, context=None,
+                 harness=None):
         self.llm, self.toolbox, self.settings, self.budget = llm, toolbox, settings, budget
         self.today = today or date.today()
         self.system = AGENT_SYSTEM_PROMPT.format(today=self.today.isoformat(), todo=AGENT_TODO_RULE if todo else "")
+        self.harness = harness  # Challenge 10: permissions, hooks, skills, AGENTS.md, verification
+        if harness:
+            self.system += harness.system_addendum()
         self.on_step, self.sleep, self.clock, self.on_retry = on_step, sleep, clock, on_retry
         self.trace_dir = Path(trace_dir) if trace_dir else None
         self.context = context  # Challenge 9: a ContextEngine, or None for the plain Challenge 7-8 loop
         self._last = (0, 0, None)  # cache read, cache write, meter of the latest call
+        self.session = None  # Challenge 10: the run's event log (runs/<run_id>/events.jsonl)
+
+    def _log(self, event):
+        if self.session:
+            self.session.append(event)
 
     def _cost(self, run):
         """Uncached input at the full price, cache writes at 1.25x, cache reads at 0.1x (Anthropic pricing)."""
@@ -130,11 +141,15 @@ class Agent:
         run.cost = self._cost(run)
         meter = self.context.meter(system, tools, sent, tin) if self.context else None
         self._last = (read, write, meter)
-        return data.get("content", []), tin, tout, latency
+        content = data.get("content", [])
+        self._log({"type": "model", "step": len(run.steps) + 1, "content": content, "latency": round(latency, 3),
+                   "usage": {"input": tin, "output": tout, "cache_read": read, "cache_write": write}, "meter": meter})
+        return content, tin, tout, latency
 
     def _step(self, run, calls, tin, tout, latency, text):
         read, write, meter = self._last
-        return Step(len(run.steps) + 1, calls, tin, tout, latency, run.cost, text, read, write, meter)
+        return Step(len(run.steps) + 1, calls, tin, tout, latency, run.cost, text, read, write, meter,
+                    getattr(self, "_replaying", False))
 
     def _next_call_estimate(self, run, messages):
         """Tokens the next call will roughly use: the last call's input, plus what was appended since
@@ -171,70 +186,220 @@ class Agent:
         legitimate re-fetch, not a loop."""
         return (self.context.cleared, self.context.compactions) if self.context else None
 
-    def run(self, task):
-        run = AgentRun(task=task, run_id=f"agent-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}")
-        if self.context and self.trace_dir:
-            self.context.workdir = self.trace_dir / run.run_id
-        started = self.clock()
-        messages = [{"role": "user", "content": task}]
-        seen = {}  # (tool, args) -> (times asked, first ToolResult, epoch)
-        stateful = {"read_notes", "recall_memory"}  # reads whose answer changes as the run goes on
-        run_tool = self.context.run_tool if self.context else self.toolbox.run
-        stop = None
+    def _new_run(self, task, run_id=None):
+        run = AgentRun(task=task, run_id=run_id or f"agent-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}")
+        if self.trace_dir:
+            if self.context:
+                self.context.workdir = self.trace_dir / run.run_id
+            from desk.harness.session import SessionLog
+            self.session = SessionLog(self.trace_dir / run.run_id / "events.jsonl")
+        if self.harness:
+            self.harness.start(run.run_id)
+        return run
 
+    def run(self, task):
+        run = self._new_run(task)
+        self._log({"type": "start", "run_id": run.run_id, "task": task, "model": self.settings.model,
+                   "time": datetime.now().isoformat(timespec="seconds"), "budget": asdict(self.budget),
+                   "context": asdict(self.context.config) if self.context else None,
+                   "mode": self.harness.permissions.mode if self.harness else None})
+        state = {"messages": [{"role": "user", "content": task}], "seen": {}}
+        return self._loop(run, state)
+
+    # --- Challenge 10: resume a killed run from its event log -------------------------------------------
+    def resume(self, session):
+        """Rebuild the conversation from the event log and continue. Logged tool results are reused, never re-run;
+        a step that was interrupted between its model reply and its last tool result runs only what is missing."""
+        events = session.events()
+        if not events or events[0].get("type") != "start":
+            raise ValueError(f"{session.path} is not a session log")
+        start = events[0]
+        run = self._new_run(start["task"], start["run_id"])
+        if any(e["type"] == "end" for e in events):
+            end = next(e for e in reversed(events) if e["type"] == "end")
+            run.answer, run.stop_reason = end.get("answer", ""), "already_finished"
+            return run
+        self._log({"type": "resume", "time": datetime.now().isoformat(timespec="seconds"),
+                   "events_replayed": len(events)})
+        messages = [{"role": "user", "content": start["task"]}]
+        state = {"messages": messages, "seen": {}}
+        pending, maintained = None, False
+        self._replaying = True
+        for ev in events[1:]:
+            kind = ev["type"]
+            if kind == "compact":
+                if self.context:
+                    self.context._clear_stale(state["messages"])
+                    self.context.summary, self.context.compactions = ev["summary"], self.context.compactions + 1
+                state["messages"] = [ev["head"]] + state["messages"][-ev["keep"]:] if ev["keep"] else [ev["head"]]
+                run.input_tokens += ev["usage"][0]
+                run.output_tokens += ev["usage"][1]
+                maintained = True
+            elif kind == "model":
+                if self.context and run.steps and not maintained:
+                    self.context._clear_stale(state["messages"])
+                maintained = False
+                u = ev["usage"]
+                run.input_tokens += u["input"]
+                run.output_tokens += u["output"]
+                run.cache_read_tokens += u["cache_read"]
+                run.cache_write_tokens += u["cache_write"]
+                run.cost = self._cost(run)
+                self._last = (u["cache_read"], u["cache_write"], ev.get("meter"))
+                pending = {"step": ev["step"], "content": ev["content"], "results": {}, "calls": {},
+                           "tin": u["input"], "tout": u["output"], "latency": ev.get("latency", 0.0)}
+            elif kind == "tool" and pending:
+                pending["results"][ev["tool_use_id"]] = ev["block"]
+                pending["calls"][ev["tool_use_id"]] = Call(**ev["call"])
+                self._replay_tool(state, ev)
+            elif kind == "step_end" and pending:
+                self._close_step(run, state, pending, logged=True)
+                if self.context:
+                    self.context.loaded = list(ev["engine"]["loaded"])
+                    self.context.handles = {h: Path(p) for h, p in ev["engine"]["handles"].items()}
+                pending = None
+            elif kind == "feedback" and pending:
+                state["messages"] += [{"role": "assistant", "content": pending["content"]},
+                                      {"role": "user", "content": [{"type": "text", "text": ev["text"]}]}]
+                self._record(run, self._step(run, [], pending["tin"], pending["tout"], pending["latency"],
+                                             "(sent back by verify-before-finish)"))
+                if self.harness:
+                    self.harness.state.attempts += 1
+                pending = None
+        self._replaying = False
+        if pending is not None:
+            uses = [b for b in pending["content"] if b.get("type") == "tool_use"]
+            if uses:  # killed in the middle of a step: run only the tool calls with no logged result
+                self._close_step(run, state, pending, logged=False)
+            else:     # killed after the final answer arrived
+                text = "".join(b.get("text", "") for b in pending["content"] if b.get("type") == "text").strip()
+                self._record(run, self._step(run, [], pending["tin"], pending["tout"], pending["latency"], text))
+                run.answer, run.stop_reason = text, "completed"
+                return self._finish(run, state)
+        return self._loop(run, state)
+
+    def _replay_tool(self, state, ev):
+        call = ev["call"]
+        if not call.get("repeated"):
+            result = ToolResult(call["tool"], call["input"], call["ok"], json.loads(ev["block"]["content"]), 0.0)
+            state["seen"][_key(call["tool"], call["input"])] = (1, result, self._epoch())
+        if self.harness and ev.get("harness_call"):
+            from desk.harness.hooks import ToolCall
+            hc = ToolCall(**ev["harness_call"])
+            self.harness.state.calls.append(hc)
+            if hc.outcome == "ran" and hc.tool == "draft_email" and call["ok"]:
+                saved = json.loads(ev["block"]["content"]).get("saved_to")
+                if saved:
+                    self.harness.state.drafts.append(saved)
+
+    def _close_step(self, run, state, pending, logged):
+        """Append a step's assistant message and its tool results (running any that are missing)."""
+        uses = [b for b in pending["content"] if b.get("type") == "tool_use"]
+        missing = [u for u in uses if u["id"] not in pending["results"]]
+        if missing:
+            blocks, calls, _ = self._run_tools(run, state, missing, pending["step"])
+            pending["results"].update({b["tool_use_id"]: b for b in blocks})
+            pending["calls"].update({u["id"]: c for u, c in zip(missing, calls)})
+        results = [pending["results"][u["id"]] for u in uses]
+        calls = [pending["calls"][u["id"]] for u in uses]
+        text = "".join(b.get("text", "") for b in pending["content"] if b.get("type") == "text").strip()
+        state["messages"] += [{"role": "assistant", "content": pending["content"]}, {"role": "user", "content": results}]
+        if not logged:
+            self._log_step_end(pending["step"])
+        self._record(run, self._step(run, calls, pending["tin"], pending["tout"], pending["latency"], text))
+
+    def _log_step_end(self, step):
+        c = self.context
+        self._log({"type": "step_end", "step": step, "engine": {
+            "loaded": list(c.loaded) if c else [], "handles": {h: str(p) for h, p in c.handles.items()} if c else {}}})
+
+    # --- the loop ------------------------------------------------------------------------------------
+    def _run_tools(self, run, state, uses, step_no):
+        """Run one step's tool calls (repeat detection, harness gate), log each result. Returns
+        (result blocks, Calls, repeated_too_often)."""
+        seen = state["seen"]
+        stateful = {"read_notes", "recall_memory", "verify_work"}  # reads whose answer changes as the run goes on
+        run_tool = self.context.run_tool if self.context else self.toolbox.run
+        results, calls, repeated_too_often = [], [], False
+        for use in uses:
+            key = _key(use["name"], use.get("input"))
+            times, first, epoch = seen.get(key, (0, None, None))
+            if epoch != self._epoch() or use["name"] in stateful:
+                times = 0
+            times += 1
+            hcall = None
+            if times == 1:
+                if self.harness:
+                    first, hcall = self.harness.call(use["name"], use.get("input"), run_tool, step_no)
+                else:
+                    first = run_tool(use["name"], use.get("input"))
+                seen[key] = (1, first, self._epoch())
+                payload, ok, repeated = first.content, first.ok, False
+            else:
+                seen[key] = (times, first, epoch)
+                repeated = True
+                if times == 2:
+                    payload = {"warning": "You already called this tool with exactly these arguments; this is "
+                                          "the same result and it was not run again. Do not repeat the call.",
+                               "previous_result": first.content}
+                    ok = first.ok
+                else:
+                    payload = {"error": {"type": "repeated_call", "message": "This exact call was already made "
+                                                                              "twice. The run is being stopped."}}
+                    ok, repeated_too_often = False, True
+            body = json.dumps(payload, ensure_ascii=False)
+            block = {"type": "tool_result", "tool_use_id": use["id"], "content": body, **({} if ok else {"is_error": True})}
+            call = Call(use["name"], use.get("input") or {}, ok, len(body),
+                        None if ok else payload.get("error", {}).get("type"), repeated)
+            results.append(block)
+            calls.append(call)
+            self._log({"type": "tool", "step": step_no, "tool_use_id": use["id"], "block": block, "call": asdict(call),
+                       "harness_call": asdict(hcall) if hcall else None})
+        return results, calls, repeated_too_often
+
+    def _loop(self, run, state):
+        started = self.clock()
+        stop = None
         while True:
+            messages = state["messages"]
             stop = self._limit_reached(run, started, messages)
             if stop:
                 break
             if self.context and run.steps:
                 messages, cin, cout = self.context.maintain(messages, run.steps[-1].input_tokens)
+                state["messages"] = messages
                 if cin or cout:  # a compaction call: its tokens are part of the run
                     run.input_tokens += cin
                     run.output_tokens += cout
                     run.cost = self._cost(run)
+                    self._log({"type": "compact", "step": len(run.steps) + 1, "head": messages[0],
+                               "keep": len(messages) - 1, "summary": self.context.summary, "usage": [cin, cout]})
             content, tin, tout, latency = self._call_model(run, messages, "auto")
             uses = [b for b in content if b.get("type") == "tool_use"]
             text = "".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
-            if not uses:  # no tool calls: the model is finished
+            if not uses:  # no tool calls: the model wants to finish
+                feedback = self.harness.on_stop(text) if self.harness else None
+                if feedback:  # verify-before-finish sent it back to work
+                    messages += [{"role": "assistant", "content": content},
+                                 {"role": "user", "content": [{"type": "text", "text": feedback}]}]
+                    self._log({"type": "feedback", "step": len(run.steps) + 1, "text": feedback})
+                    self._record(run, self._step(run, [], tin, tout, latency, "(sent back by verify-before-finish)"))
+                    continue
                 run.answer, run.stop_reason = text, "completed"
                 self._record(run, self._step(run, [], tin, tout, latency, text))
                 break
 
-            results, calls, repeated_too_often = [], [], False
-            for use in uses:
-                key = _key(use["name"], use.get("input"))
-                times, first, epoch = seen.get(key, (0, None, None))
-                if epoch != self._epoch() or use["name"] in stateful:
-                    times = 0
-                times += 1
-                if times == 1:
-                    first = run_tool(use["name"], use.get("input"))
-                    seen[key] = (1, first, self._epoch())
-                    payload, ok, repeated = first.content, first.ok, False
-                else:
-                    seen[key] = (times, first, epoch)
-                    repeated = True
-                    if times == 2:
-                        payload = {"warning": "You already called this tool with exactly these arguments; this is "
-                                              "the same result and it was not run again. Do not repeat the call.",
-                                   "previous_result": first.content}
-                        ok = first.ok
-                    else:
-                        payload = {"error": {"type": "repeated_call", "message": "This exact call was already made "
-                                                                                  "twice. The run is being stopped."}}
-                        ok, repeated_too_often = False, True
-                body = json.dumps(payload, ensure_ascii=False)
-                results.append({"type": "tool_result", "tool_use_id": use["id"], "content": body,
-                                **({} if ok else {"is_error": True})})
-                calls.append(Call(use["name"], use.get("input") or {}, ok, len(body),
-                                  None if ok else payload.get("error", {}).get("type"), repeated))
+            step_no = len(run.steps) + 1
+            results, calls, repeated_too_often = self._run_tools(run, state, uses, step_no)
             messages += [{"role": "assistant", "content": content}, {"role": "user", "content": results}]
+            self._log_step_end(step_no)
             self._record(run, self._step(run, calls, tin, tout, latency, text))
             if repeated_too_often:
                 stop = ("repeated_call", "the same tool call was requested 3 times")
                 break
 
         if stop:  # stopped early: one last call, tools off, so the agent reports what it managed
+            messages = state["messages"]
             run.stop_reason = stop[0]
             note = {"type": "text", "text": AGENT_STOP_MESSAGE.format(limit=stop[0].replace("_", " "), detail=stop[1])}
             last = messages[-1]
@@ -245,9 +410,13 @@ class Agent:
             content, tin, tout, latency = self._call_model(run, messages, "none")
             run.answer = "".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
             self._record(run, self._step(run, [], tin, tout, latency, "(final report, tools off)"))
+        run.seconds += self.clock() - started
+        return self._finish(run, state)
 
-        run.seconds = self.clock() - started
-        run.messages = messages
+    def _finish(self, run, state):
+        run.messages = state["messages"]
+        self._log({"type": "end", "stop_reason": run.stop_reason, "answer": run.answer,
+                   "time": datetime.now().isoformat(timespec="seconds")})
         self._save_trace(run)
         return run
 
@@ -281,7 +450,7 @@ class Agent:
 def format_step(step):
     """One readable trace line per step (plus one indented line per tool call)."""
     head = (f"step {step.number:>2} | in {step.input_tokens:,} out {step.output_tokens:,} | "
-            f"{step.seconds:.1f}s | total ${step.total_cost:.4f}")
+            f"{step.seconds:.1f}s | total ${step.total_cost:.4f}" + (" | replayed from the session log" if step.replayed else ""))
     if not step.calls:
         head += f" | {step.text}" if step.text.startswith("(") else " | final answer"
     if step.meter:  # Challenge 9: the budget meter
