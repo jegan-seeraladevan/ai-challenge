@@ -3338,3 +3338,151 @@ price checks in code, the model only for the policy judgement, and a map-reduce 
 is resumable after the network error, gives the same quality for order 3 and order 300 (each gets a fresh
 context), and costs per order, not per growing history. One context window doing all 500 is the
 Challenge 12 problem.
+
+
+## Challenge 12: Multi-agent systems
+
+Two full audits were run live: run 1 with the first orchestrator prompt, and run 2 after one change. Single-agent
+baseline: the Ch11 run (159 orders measured, extrapolated to 500).
+
+### Break it 1
+
+**Q:** Change one line of the orchestrator prompt. Is the system better or worse now?
+
+**A:**
+
+> - **The change:** step 1 of the orchestrator prompt read "prepare_policy_brief, then list_orders for the period
+>   the task asks about." Run 2 added: "If the count does not match what the task says (e.g. 'all 500
+>   orders'), call list_orders again for the period the orders on file actually cover (list_orders reports it),
+>   and say in your report which period you audited and why." To make that possible, `list_orders` also started
+>   returning `on_file` (the count and date range of every order), so strictly this was one prompt line plus one
+>   tool field.
+> - **Much better:**
+>
+> | | Run 1 (before) | Run 2 (after) |
+> |---|---|---|
+> | Period the lead chose | 2026-07-01 to 2026-09-30 ("last quarter" = calendar Q3) | 2026-09-01 to 2026-11-30 (what is on file) |
+> | Orders audited | 153 | 500 |
+> | Planted mismatches found | **2 of 10** (2 of 2 in scope) | **10 of 10** |
+> | Wall clock / cost | 214 s / $1.39 | 474 s / $4.19 |
+>
+> - **What run 1 shows:** the lead saw the conflict and said so ("You asked for 500 orders, but the order system
+>   lists only 153"), then audited the 153 anyway. Every worker below it did its job perfectly on the wrong
+>   scope. A single line in the lead's prompt decides the scope of all 40 workers.
+> - **Not run:** I did not test a pure one-line change with nothing else changed (for example removing "Batches of
+>   25 orders keep each worker's context small"). It costs another ~$4, and the agreed cap for Ch12 was $8.
+
+<details><summary>Run 1: the orchestrator's report (verbatim)</summary>
+
+> **Audit report: Q3 2026 (2026-07-01 to 2026-09-30)**
+>
+> **Order count doesn't match your request.** You asked for 500 orders, but the order system lists only **153** for that period (MS-10001 to MS-10153). I took "last quarter" to mean calendar Q3 2026. If you meant a different period or a larger set, tell me the dates and I'll re-run. Everything below covers the 153 orders only.
+>
+> **Coverage**
+> - Pricing: all 153 orders checked, in 7 batches with no failures.
+> - Policy (shipping fees and hazardous goods): all 153 orders checked, in 7 batches with no failures.
+> - No batches needed a re-run.
+>
+> **Findings: 7 in total**
+> - Pricing mismatches: 2. These were in batches pricing-03 and pricing-06.
+> - Policy violations: 5. policy-01 found 1, policy-04 found 1, policy-05 found 2 and policy-06 found 1. I only have the per-batch counts, not a split between shipping and hazardous-goods violations. The detail is in the worker reports on the blackboard.
+>
+> **Verification**
+> - The verifier re-checked all 7 findings, not the usual sample of about 12, because only 7 exist. It confirmed all 7 and rejected none.
+> - The verifier covers only the findings that were reported. It can't show whether the workers missed any violations.
+>
+> **Summary file:** `runs\audit-ch12-1\summary.md` (by customer)
+>
+> **Incomplete:** nothing failed within the 153 orders. The gap is the 347 orders between the 153 listed and the 500 you expected, which were not audited.
+
+</details>
+
+<details><summary>Run 2: the orchestrator's report (verbatim)</summary>
+
+> **Audit report**
+>
+> **Period audited:** I audited 2026-09-01 to 2026-11-30, not last quarter (Q3: 2026-07-01 to 2026-09-30). Q3 matched only 153 orders (MS-10001 to MS-10153). The 500 orders on file cover 2026-09-01 to 2026-11-30, which matches the "all 500 orders" in your request, so I re-listed for that range. Orders from July and August are not on file and were not audited.
+>
+> **Coverage:**
+> - **Pricing:** 20 of 20 workers finished. All 500 orders were checked.
+> - **Policy:** 20 of 20 workers finished. All 500 orders were checked.
+> - No batches failed or left orders unchecked, so I did not re-run any.
+>
+> **Findings (20 total):**
+> - **Pricing mismatches:** 10.
+> - **Policy violations:** 10.
+> - The worker status lines give totals only. They don't split the policy findings into shipping-fee and hazardous-goods violations. The split by customer is in the summary file.
+>
+> **Verifier:** It re-checked a random sample of 12 of the 20 findings. It confirmed all 12 and rejected none. The other 8 findings were not independently re-checked.
+>
+> **Summary file:** `runs\audit-ch12-2\summary.md` (by customer).
+>
+> **Incomplete:** Nothing in the run failed. The only gap is the period: July and August orders aren't on file, so Q3 can't be fully audited until they are available.
+
+</details>
+
+### Break it 2
+
+**Q:** It missed some planted errors. Which subagent, at which step, and why?
+
+**A:**
+
+> - **Run 1 missed 8 of 10.** No worker missed anything. The **orchestrator, at its step 1**, called
+>   `list_orders({"date_from": "2026-07-01", "date_to": "2026-09-30"})`. That returned 153 orders (MS-10001 to
+>   MS-10153), and MS-10158, 10170, 10190, 10321, 10351, 10412, 10436 and 10450 lie after MS-10153, so they were
+>   never given to a pricing auditor.
+>   - **Why:** today is 2026-12-08, so "last quarter" is calendar Q3. The data starts on 2026-09-01. The task
+>     said "all 500 orders", but nothing in the prompt told the lead what to do when the two disagree.
+> - **How long it took to answer:** one command. The lead's session log `runs/audit-ch12-1/agents/<lead>/events.jsonl`
+>   has the call and its result:
+>
+> ```
+> step 1 -> prepare_policy_brief {}
+> step 1 -> list_orders {"date_from": "2026-07-01", "date_to": "2026-09-30"}
+>    result: {"blackboard": "orders", "count": 153, "first": "MS-10001", "last": "MS-10153"}
+> step 2 -> run_workers {"role": "pricing", "batch_size": 25, "only_failed": false}
+> ```
+>
+> - **Within its scope, run 1 found both errors:** MS-10066 by pricing-03 and MS-10145 by pricing-06.
+>   `desk audit-score` names the worker that found each planted error, so a miss inside a batch would also point
+>   straight at one worker's report and its own `events.jsonl`.
+> - **Run 2 missed none.**
+
+### Break it 3
+
+**Q:** Cost went up several times. Where exactly did the tokens go?
+
+**A:**
+
+> - **Cost did not go up several times.** It went down: $4.19 for 500 orders against an extrapolated ~$12
+>   single-agent. Tokens were about 0.8x. The reasons are in the README (no compaction, batch tools, caching).
+> - **Where run 2's $4.19 went, from `metrics.json`:**
+>
+> | Role | Agents | Input tokens | Output tokens | Cost | Share |
+> |---|---|---|---|---|---|
+> | pricing | 20 | 1,909,511 | 88,585 | $2.111 | 50.4% |
+> | policy | 20 | 2,013,312 | 56,960 | $1.879 | 44.8% |
+> | verifier | 1 | 61,281 | 2,766 | $0.078 | 1.9% |
+> | summariser | 1 | 40,514 | 4,006 | $0.074 | 1.8% |
+> | orchestrator | 1 | 19,164 | 1,071 | $0.049 | 1.2% |
+>
+> - **By token type (workers):**
+>   - **Cache writes:** 0.79M tokens, $1.97 (each new tool result is written to the cache once).
+>   - **Output:** 0.15M tokens, $1.53.
+>   - **Cache reads:** 3.24M tokens, $0.65.
+>   - Uncached input is almost nothing. The 273 worker steps averaged 14.7k input tokens each.
+> - **Coordination is cheap:** the lead, the verifier and the summariser together cost 5%. The money is in
+>   reading orders, which is the work itself.
+> - **Waste found from the per-agent tool counts:**
+>   - **Scratchpad calls:** 66 calls to `read_notes` / `write_notes`. The context engine offers its scratchpad to
+>     every worker, but a 25-order worker that never compacts does not need it.
+>   - **Repeated policy searches:** 18 of 20 policy workers called `search_policies` (42 calls), although the
+>     same excerpts were already in the policy brief on the blackboard. Every one of those workers re-fetched
+>     text it already had.
+>   - **The worst worker:** policy-20, 10 steps, $0.147.
+>   - **Possible fixes:** removing the scratchpad from workers and telling policy workers the brief is complete
+>     would cut both. I have not done this.
+> - **How long it took to answer:** seconds, because every agent's tokens, cost, steps and tool counts are in
+>   one `metrics.json`. The spec's warning ("if you can't answer these quickly, that is the finding") does not
+>   apply here, but only because the metrics were built in before the first run. The Ch11 single agent could not
+>   have answered "which part of the work cost what".

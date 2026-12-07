@@ -967,6 +967,122 @@ handover: worker 8868 up to `running -> waiting`, the CLI process recording `dec
 - **A replay keeps the human decision.** The first live replay asked the manager again. Now a decision made before
   the replayed step is copied over like any other checkpoint.
 
+## Challenge 12: Multi-agent systems
+
+```powershell
+desk audit                                   # the 500-order audit: orchestrator + parallel subagents (cap $8)
+desk audit --cap 6.5 --concurrency 5 --a2a http://127.0.0.1:8790 --orchestrator-prompt lead.txt
+desk audit-score runs/audit-...              # how many of the 10 planted pricing mismatches were found
+desk a2a-serve --port 8790                   # the pricing auditor as an Agent2Agent service
+```
+
+The Ch11 Break-it showed that one context window cannot audit 500 orders: it stopped at 159 orders after
+29 compactions. [`desk/multi/`](desk/multi/orchestrator.py) splits that audit across agents with isolated contexts.
+
+| Agent | Prompt | Tools | Returns |
+|---|---|---|---|
+| **Orchestrator** (lead) | plan and delegate, never check orders | `prepare_policy_brief`, `list_orders`, `run_workers`, `run_verifier`, `run_summariser` | a short report to the user |
+| **Pricing auditor** ×20 | lines vs the catalog and bulk-pricing tiers | `get_orders` (25 at a time), `list_prices`, `calculate_many`, `read_blackboard`, `submit_report` | a JSON report: findings, checked and unchecked orders, notes |
+| **Policy auditor** ×20 | shipping fees, hazardous goods | `get_orders`, `calculate_many`, `search_policies`, `read_blackboard`, `submit_report` | the same report shape |
+| **Verifier** | re-check a random sample from the source data | `get_orders`, `list_prices`, `calculate_many`, `read_blackboard`, `submit_verdicts` | confirmed / rejected / unsure for each sampled finding |
+| **Summariser** | by-customer summary from the blackboard | `read_blackboard`, `calculate_many`, `submit_summary` | `summary.md` |
+
+- **A fresh context for every agent.** Each subagent is a new Ch7–10 agent loop with its own system prompt and
+  only its own tools. A pricing auditor cannot draft an email or issue a refund. Compaction is off because a
+  25-order batch never needs it, and prompt caching is on.
+- **Compact reports, never transcripts.** A worker ends with `submit_report`, which writes its report to
+  `runs/<audit>/blackboard/<worker>.json`. The lead gets one status line per worker, for example
+  `pricing-07: ok | 2 item(s) | checked 25 | 7 steps $0.102 41s`.
+- **A blackboard, not big messages.** The order IDs, the policy brief (excerpts written once by code), every
+  report, the verifier's sample and the merged `findings` are all files. Agents pass names of entries, not their
+  content. The lead's largest request was under 20k tokens.
+- **Parallel, with limits.**
+  - `run_workers` runs a thread pool with at most 5 workers at once.
+  - Each worker has its own budget: 14 steps, $0.45, 600 s.
+  - **The audit cap is enforced in code.** A worker only starts if the money spent so far, plus the caps reserved
+    by the workers already running, plus its own cap, still fits under the cap. Otherwise it is reported as "not
+    started: the audit budget would be exceeded".
+- **Failure handling.** A worker that crashes, or stops without a report, is retried once. After that it is
+  reported as failed, and its orders show up as unchecked in the coverage. `run_workers(only_failed=true)`
+  re-runs just those batches, including the unchecked remainder of a partial batch.
+  `DESK_MULTI_FAIL=pricing-03` simulates a crash.
+- **Verifier.** It samples about half pricing and half policy findings (seeded), recomputes each one from the
+  source data, and records a verdict on every finding in `findings.json`. Rejected findings are left out of the
+  summary and the score.
+- **A2A.** [`a2a_service.py`](desk/multi/a2a_service.py) uses the official `a2a-sdk` 1.4.
+  - **The service:** `desk a2a-serve` publishes an agent card at `/.well-known/agent-card.json` (skill
+    `audit-pricing`, JSON-RPC binding, protocol 1.0) and runs the same pricing worker behind `message/send`.
+  - **The client:** `--a2a URL` makes the orchestrator send each pricing batch as an A2A data message and receive
+    the report and metrics back. The service keeps its own blackboard, since it shares no files with the
+    orchestrator.
+- **Metrics.** `runs/<audit>/metrics.json` records wall-clock time, plus tokens (cached and uncached), cost,
+  steps, seconds and tool calls, for every agent and totalled by role.
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof ([`tests/test_ch12.py`](tests/test_ch12.py)) |
+|---|---|---|
+| Lead agent breaks the audit into batches and spawns pricing, policy and summariser subagents, each with its own prompt, tools and a fresh context | `Audit`, `run_worker`, `ROLES` | `test_the_audit_finds_all_ten_planted_mismatches_with_isolated_parallel_workers`, `test_each_role_has_its_own_prompt_and_tools` |
+| Subagents return a compact structured report, never the transcript | `submit_report` → blackboard; status lines to the lead | `test_subagents_return_compact_reports_never_transcripts` |
+| Parallel execution with a concurrency limit and a budget per subagent | thread pool, `worker_budget`, cap reservation | `test_the_audit_finds_all_ten...` (overlap, at most 4 at once), `test_the_budget_cap_stops_new_workers`, `test_parallel_starts_cannot_overshoot_the_cap` |
+| Shared artefacts through files or a blackboard | `Blackboard` | `test_worker_tools_enforce_their_limits` (path-safe names), the tests above |
+| Failure handling: retry or report a partial result | `_one_worker` (2 attempts), coverage, `only_failed` | `test_a_crashed_worker_is_retried_once`, `test_a_worker_that_never_reports_is_reported_as_a_partial_result` |
+| A verifier agent samples findings and re-checks them independently | `run_verifier` | `test_the_audit_finds_all_ten...` (confirmed, rejected and not-sampled verdicts recorded; rejected ones excluded) |
+| A2A: pricing auditor as an A2A service with an agent card, called over the protocol | [`a2a_service.py`](desk/multi/a2a_service.py) | `test_pricing_auditor_over_a2a_has_an_agent_card_and_returns_a_report`, `test_the_orchestrator_can_delegate_pricing_over_a2a`; live call below |
+| Wall-clock time and total tokens, single-agent vs multi-agent | `metrics.json` | live results below |
+
+### Done when (live, Claude Sonnet 5.5 on Bedrock)
+
+**The audit completes and finds 10 of the 10 planted pricing mismatches** (run 2, `runs/audit-ch12-2`).
+
+- **Coverage:** 20 pricing and 20 policy workers covered all 500 orders, with no failed or partial batches.
+- **Pricing:** each planted error was found by the right batch on the right line (`desk audit-score`), with
+  **0 pricing findings on any other order**.
+- **Verifier:** confirmed 12 of 12 sampled findings.
+- **Policy:** 10 hazardous-goods findings, for example 300 L of degreaser in one shipment where the limit is
+  200 L, so one ₹750 surcharge instead of two. They include 5 of the 6 the Ch11 agent noted in orders 1–155; the
+  sixth was a cancelled order, which the policy prompt says to skip.
+- **Summary:** `summary.md` groups everything by customer with the rupee impact, for example Apex −₹64,980 on
+  MS-10170.
+
+| | Single agent (Ch11, measured on 159 orders) | Single agent, extrapolated to 500 | **Multi-agent, 500 orders** |
+|---|---|---|---|
+| Wall clock | 20 min (then a network error) | ~63 min | **7 min 54 s** (474 s) |
+| Input / output tokens | 1.54M / 0.19M (including 29 compactions) | ~4.8M / ~0.6M | **4.04M / 0.15M** (80% cache reads) |
+| Cost | $3.80 | ~$12 | **$4.19** |
+| Planted mismatches found | 2 of 3 in range | n/a | **10 of 10** |
+
+**The token-cost multiple, stated honestly:**
+
+- **The numbers:** the multi-agent audit used about **0.8x the tokens and about 0.35x the cost** of the
+  extrapolated single agent, while reading every order twice (once for pricing, once for policy). The spec
+  expected several times more.
+- **Why it came out cheaper:**
+  1. **No compaction.** In Ch11, the 29 summary calls cost as much as the audit steps.
+  2. **Batch tools.** A worker reads 25 orders in one `get_orders` call and prices 60 SKUs in one `list_prices`
+     call. The single agent made one call per order.
+  3. **Caching.** Each worker's prompt prefix is cached from its second step on.
+- **Not like-for-like:** point 2 is a tool design choice, not something multi-agent gives for free. Given the same
+  batch tools, the single agent would be cheaper than in Ch11, but it would still hit the context limit.
+- **Against the measured part:** the first 159 orders cost $3.80 single-agent. Multi-agent did all 500, twice
+  over, for $4.19.
+
+**Wall clock is clearly better: about 8x** (474 s against about 63 min). The slowest worker took 70 s (median
+39 s), so with 5 at a time the audit took about 4 waves per role.
+
+**A2A, live.**
+- **The service:** `desk a2a-serve --port 8790` served the agent card (name
+  "Meridian pricing auditor", skill `audit-pricing`, JSON-RPC, protocol 1.0).
+- **One batch over the protocol:** MS-10401 to MS-10425, sent with `A2APricingClient`. The remote agent found
+  **MS-10412** (₹5,900 charged, ₹9,500 list, a digit transposition) in 6 steps for $0.112. Its report and metrics
+  came back in the A2A response.
+
+**Not built (stretch).**
+- **Handoff:** a triage agent transferring a live chat to a specialist.
+- **Workers messaging each other:** here the workers' jobs are independent (one batch each), and everything they
+  share is read-only (the policy brief, the order IDs), so the blackboard covers it. Messaging would add ordering
+  and deadlock problems for no gain on this task.
+
 ## Project layout
 
 ```
@@ -974,7 +1090,8 @@ desk/            the Desk package (CLI, config, model client, retry, usage foote
                  OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline,
                  tools and one-round tool calling, the agent loop, context engine and customer memory,
                  action ledger; desk/harness/: permissions, hooks, sandbox, skills, sessions;
-                 desk/workflow/: the durable workflow engine and the refund workflow)
+                 desk/workflow/: the durable workflow engine and the refund workflow;
+                 desk/multi/: the multi-agent audit, blackboard and A2A pricing service)
 skills/          agent skills (SKILL.md + scripts), discovered at start
 AGENTS.md        project instructions loaded into the agent's system prompt
 permissions.json the agent's tool permission policy

@@ -238,6 +238,8 @@ def build_parser():
 
     from desk.workflow.cli import add_parser as add_refund_parser
     add_refund_parser(sub, _add_common_options)
+    from desk.multi.cli import add_parsers as add_multi_parsers
+    add_multi_parsers(sub, _add_common_options)
 
     lb = sub.add_parser("mcp-lb", help="round-robin load balancer for MCP Streamable HTTP servers")
     lb.add_argument("--port", type=int, default=8770)
@@ -394,6 +396,9 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         return run_memory(args, console)
     if args.command == "meter":
         return run_meter(args, console)
+    if args.command == "audit-score":
+        from desk.multi.cli import run_score
+        return run_score(args, console)
     if args.command == "refund" and args.refund_command not in ("submit", "worker", "replay"):
         from desk.workflow.cli import run_refund
         return run_refund(args, console, None)  # no model needed to decide, list or read timelines
@@ -414,6 +419,12 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     def on_retry(attempt, max_attempts, reason, delay):
         console.err(f"! Attempt {attempt}/{max_attempts} failed: {reason}. Retrying in {delay:.1f}s ...")
 
+    if args.command == "audit":
+        from desk.multi.cli import run_audit
+        return run_audit(args, llm, settings, console, toolbox_factory())
+    if args.command == "a2a-serve":
+        from desk.multi.cli import run_serve
+        return run_serve(args, llm, settings, toolbox_factory())
     if args.command == "refund":
         from desk.workflow.cli import make_services, run_refund
         return run_refund(args, console, lambda a: make_services(a, llm, toolbox_factory()))
