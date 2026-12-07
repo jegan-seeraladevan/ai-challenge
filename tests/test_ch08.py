@@ -171,7 +171,7 @@ def test_agent_runs_only_on_discovered_mcp_tools(tmp_path, monkeypatch, capsys):
 
     def no_local_tools():
         raise AssertionError("the agent must not use the built-in toolbox")
-    code = main(["agent", "Where is MS-10422?", "--mcp-config", "servers.json"], sleep=lambda s: None,
+    code = main(["agent", "Where is MS-10422?", "--mcp-config", "servers.json", "--no-context"], sleep=lambda s: None,
                 llm_factory=lambda s, fault: BedrockLLM(s, client=fake, fault=fault), toolbox_factory=no_local_tools,
                 mcp_factory=lambda servers: MCPToolBox({"meridian-ops": {"server": build_server(server_toolbox(tmp_path))}},
                                                        log_path=None))

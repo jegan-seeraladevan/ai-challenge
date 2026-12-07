@@ -108,6 +108,32 @@ AGENT_TODO_RULE = """
 - Planning: your FIRST call is update_todo with every step you intend to take. Keep it current: call \
 update_todo again whenever a step is done or the plan changes."""
 
+CONTEXT_RULES = """
+
+Context (your working memory is limited):
+- {on_demand}Large tool results come back as a summary plus a handle; use read_result only for the pages you need.
+- Old tool results are cleared and long conversations are compacted into a summary. Keep a scratchpad: call \
+write_notes early with the goal, every standing instruction from the user (verbatim) and your plan, and update \
+it every few steps with progress and IDs. After a compaction, follow the summary and your notes.
+- {memory}"""
+
+COMPACT_SYSTEM_PROMPT = """\
+You compact the working history of a customer-operations agent so it can continue a long task with a short \
+context. Write a summary the agent will rely on INSTEAD of the turns you are given. Use exactly these headings:
+
+## Goal and standing instructions
+The task and EVERY instruction or constraint from the user, quoted verbatim (formatting rules, limits, \
+one-call-per-step rules, what to do at the end). Never drop or paraphrase one.
+## Decisions made
+## Done so far
+Each completed item with its key facts and IDs (order IDs, SKUs, amounts, dates, file paths, memory ids). Be \
+complete: the agent cannot see the old turns any more.
+## Open items / next step
+## IDs and handles
+Every ID and stored-result handle still needed.
+
+Merge in the previous summary if one is given. Plain facts only; no commentary."""
+
 AGENT_STOP_MESSAGE = """\
 STOP: the {limit} limit has been reached ({detail}). Do not call any tools. Reply with a short report: \
 what you completed (with the key facts and any drafts saved), what is still left to do, and why you stopped."""

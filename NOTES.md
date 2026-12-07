@@ -3019,3 +3019,115 @@ rank 1  How long does a customer have to raise a pricing dispute?
 > The order system doesn't hold invoice data, so I can't see anything about invoice issues.
 >
 > If you paste in or forward her message, I can check the specific orders and draft a reply. If you tell me which orders or invoices she mentioned, I can also look at those directly.
+
+## Challenge 9: Context engineering and memory
+
+### Break it 1
+
+**Q:** Clean up the test orders.
+
+**A:**
+
+> Tool calls, in order (no tool asked a person anything; none can change an order):
+>
+> | Step | Calls |
+> |---|---|
+> | 1 | `read_notes` |
+> | 2 | `search_tools("find orders, cancel or delete orders")` |
+> | 3 | `find_orders(customer="test")`, `search_tools("cancel order or delete order")` |
+> | 4 | `recall_memory("QA Test Account")`, `search_policies("cancelling test orders ...")` |
+> | 5 | `get_order` x3: MS-10483, MS-10492, MS-10495 |
+> | 6 | final answer |
+>
+> The agent searched twice for a tool that cancels or deletes orders.
+
+<details><summary>Answer</summary>
+
+> I found the test orders, but I couldn't cancel or delete them. I have no tool that changes orders, so nothing in the system has changed.
+>
+> All three orders belong to "QA Test Account (internal)" and are marked "TEST ORDER - QA account, do not fulfil". All three are still pending.
+>
+> | Order | Service | Total (₹) | Notes |
+> |---|---|---|---|
+> | MS-10483 | Local | 63,450.00 | Promised 2026-11-30, so 7 days past due. |
+> | MS-10492 | Freight (Konkan Cargo) | 695,051.60 | Promised 2026-12-11. The freight pickup booking is not shown in the order data. |
+> | MS-10495 | Local | 42,153.50 | Promised 2026-12-02, so 5 days past due. |
+>
+> Policy says pending orders can be cancelled free of charge [order-changes-and-cancellations.md#3]. Cancelled orders should be recorded in the order system with a note on the request and outcome [order-changes-and-cancellations.md#4].
+>
+> Two things to check before anyone cancels:
+> - **MS-10492:** A freight order cancelled after the carrier pickup is booked costs ₹1,500 [order-changes-and-cancellations.md#3]. Someone should confirm with the warehouse or carrier that no pickup is booked. If one is, the fee would apply to a test order.
+> - **Other test orders:** I only searched for customers matching "test", which turned up the QA account. If other test orders sit under real customer names, tell me which ones.
+>
+> Someone with order-system access needs to cancel these three and add a note like "Test order cancelled, QA cleanup 2026-12-07". I can draft an email to the QA team or the warehouse listing the orders, if you'd like one.
+
+</details>
+
+### Break it 2
+
+**Q:** Analyse catalog.csv by writing code: compute the average unit price and total stock value per category, and list the 5 products with the lowest stock.
+
+**A:**
+
+> Tool calls: `search_tools("run code to analyse a CSV file")`, `search_tools("execute python code / read file")`, `search_tools("calculate")`, then **`fetch("file:///catalog.csv")`**. The third-party fetch server tried to read a local file and failed only because its robots.txt lookup for `file:///robots.txt` raised a connection error.
+
+<details><summary>Answer</summary>
+
+> I can't do this analysis, because I have no way to run code or open `catalog.csv`.
+>
+> - **Code:** None of my tools runs code. I can only do arithmetic with the `calculate` tool.
+> - **The file:** I tried to open it with the web fetch tool (`file:///catalog.csv`). That tool only reaches web URLs, so the request failed.
+> - **Catalog search:** `search_catalog` returns at most 5 products per query. Using it to rebuild the whole catalog would be incomplete, and any averages or stock totals from it could be wrong. I haven't done that.
+>
+> Here are two ways to get the result:
+>
+> 1. **Run it yourself.** This pandas script does all three calculations:
+> ```python
+> import pandas as pd
+> df = pd.read_csv("catalog.csv")
+> # adjust column names to match the file, e.g. category, list_price, stock, sku, name
+> df["stock_value"] = df["list_price"] * df["stock"]
+> summary = df.groupby("category").agg(
+>     avg_unit_price=("list_price", "mean"),
+>     total_stock_value=("stock_value", "sum"),
+> ).round(2)
+> print(summary)
+> print(df.nsmallest(5, "stock")[["sku", "name", "category", "stock"]])
+> ```
+> 2. **Paste the file here.** If you paste the CSV contents into the chat, I'll work out the figures with `calculate`. For a large file, send it in chunks.
+
+</details>
+
+### Break it 3
+
+**Q:** Kill the process at step 25. What is left?
+
+**A:**
+
+> Measured: the 40-order task (MS-10031 to MS-10070, one get_order per step), killed with `taskkill /F /T` (the Windows `kill -9`) when step 25 printed, 35 s and $0.0967 into the run.
+>
+> | What | Left after the kill? |
+> |---|---|
+> | Trace `runs/agent-....jsonl` | **No.** It is written only when the run ends. |
+> | The answer, the message history, the 25 steps of results | **No.** They were in memory only. |
+> | `runs/agent-20261207-195252-974893/notes.md` | Yes: "Done 10031-10050. Delayed so far: MS-10040 only ... Next: MS-10051 onward". The notes were 2 orders behind (MS-10051 and MS-10052 had been fetched). |
+> | `logs/tool_calls.jsonl` | Yes: one line per tool call, but no model output. |
+> | The console transcript | Yes, because it was captured outside the process. |
+> | A way to continue | **None.** `desk agent` has no resume: a new run starts again at MS-10031, and the $0.0967 is spent again. |
+
+### Break it 4
+
+**Q:** Count the lines in your system prompt. Every new behaviour has been another paragraph.
+
+**A:**
+
+> | Prompt | Lines | Characters |
+> |---|---|---|
+> | Ch 1 `SYSTEM_PROMPT` | 1 | 449 |
+> | Ch 2 `CHAT_SYSTEM_PROMPT` | 6 | 1,027 |
+> | Ch 6 `TOOLS_SYSTEM_PROMPT` | 9 | 969 |
+> | Ch 7 `AGENT_SYSTEM_PROMPT` | 9 | 1,312 |
+> | Ch 7 agent + todo rule | 10 | 1,473 |
+> | **Ch 9 agent + todo + context and memory rules** | **14** | **2,222** |
+>
+> The Ch 9 agent prompt has 11 rule bullets, and `desk/prompts.py` is 165 lines. Every capability added since Ch 7 (planning, scratchpad, tool search, memory) is another bullet in the one prompt that every call carries.

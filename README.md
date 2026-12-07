@@ -633,12 +633,115 @@ business tools of its own.** `--local-tools` brings back the Challenge 7 behavio
 7 tool calls) were split **5 / 4** between the instances, and every call succeeded. Consecutive requests landing
 on different servers is fine because nothing is kept between requests.
 
+## Challenge 9: Context engineering and memory
+
+```powershell
+desk agent "..."                       # context engineering is on by default
+desk agent "..." --no-context          # Challenge 8 behaviour, for comparison
+desk agent "..." --no-cache            # context engineering without prompt caching
+desk agent "..." --compact-at 12000 --all-tools --memory .desk/memory.db --no-memory
+desk meter runs/agent-....jsonl        # the per-step budget meter of a run
+desk memory [--all] [--forget ID]      # audit the long-term customer memory
+```
+
+The context window is treated as a budget. [`desk/context.py`](desk/context.py) has a `ContextEngine` that sits
+between the agent loop and the model. It decides what goes into every request, what is summarised and what stays
+outside the window until the agent fetches it. Without an engine (`--no-context`), the loop in
+[`desk/agent.py`](desk/agent.py) behaves exactly as in Challenges 7-8.
+
+| Technique | How it works |
+|---|---|
+| **Budget meter** | Every step records its prompt split into system prompt / tool definitions / history / tool results. The parts are estimated from characters and scaled to the token count Bedrock reported, so they add up to the real prompt. It is printed under each step and kept in the trace (`desk meter`). |
+| **Tool-result hygiene** | A result over 6,000 characters is written to `runs/<run>/results/rN.json`. The agent gets a structural summary (scalars kept, lists shown as count plus first item) and a handle. `read_result(handle, page)` pages through it, 3,000 characters a page. |
+| **Stale results** | Tool results older than the last 6 steps become a one-line stub ("old result of get_order(MS-10004) removed; call it again if needed"). Clearing is **batched**: it waits until 12 steps hold full results, then clears down to 6, so the cached history prefix survives between clean-ups. A call repeated after its result was cleared is not counted as a loop. |
+| **Compaction** | Past 12,000 prompt tokens the older turns are summarised by the model under fixed headings: goal and standing instructions (verbatim), decisions, done (with IDs), open items, IDs and handles. The **original task is always kept verbatim** as the first message, and the last 3 steps stay in full. The compaction call's tokens are counted in the run. |
+| **Tools on demand** | Only the meta tools are sent up front. `search_tools(query)` loads matching domain definitions for the next step, and they stay loaded (in load order, so the cached prefix changes only when a tool is added). |
+| **Scratchpad** | `runs/<run>/notes.md`, read and written with `read_notes` / `write_notes`. The system prompt asks the agent to record the goal and every standing instruction, and the notes are re-injected after every compaction. |
+| **Long-term memory** | [`desk/memory.py`](desk/memory.py): a per-customer SQLite store (`.desk/memory.db`, gitignored) with `recall_memory`, `remember` and `update_memory`. Facts are **not** put into every prompt: the agent recalls them when a task concerns a customer, and only that customer's facts come back. Updates keep the old version (inactive) so the store is auditable. |
+| **Prompt caching** | `cache_control` breakpoints after the meta tools, after the last tool, on the system prompt and on the latest message (4, the API maximum). Cost uses cache writes at 1.25x and reads at 0.1x the input price. |
+| **Stretch: never-store rule** | `remember` refuses card / bank account numbers, IFSC, Aadhaar, PAN, passwords, PINs, OTPs, API keys and tokens. `desk memory --all` lists everything the agent chose to store, including replaced and forgotten facts. |
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof |
+|---|---|---|
+| Budget meter per step: system, tools, history, tool results | `ContextEngine.meter`, `Step.meter`, `format_step`, `desk meter` | `test_every_step_has_a_budget_meter_that_adds_up_to_the_prompt`, `test_cli_agent_uses_context_by_default_and_meter_prints_the_trace` |
+| Tool-result hygiene: truncate, paginate, write to a file, summary plus handle | `ContextEngine._hygiene`, `read_result`, `summarise` | `test_large_result_is_stored_and_replaced_by_summary_and_handle`, `test_read_result_errors_are_structured`, `test_summarise_keeps_scalars_and_counts_lists` |
+| Compaction preserving goal, decisions, open items and IDs; clear stale tool results | `ContextEngine._compact`, `COMPACT_SYSTEM_PROMPT`, `_clear_stale` | `test_compaction_keeps_the_original_task_verbatim_with_summary_and_notes`, `test_stale_tool_results_are_cleared_in_batches_and_can_be_fetched_again`, `test_clearing_happens_in_batches_so_the_cached_prefix_survives_between_clean_ups` |
+| Tools on demand via a tool-search step | `search_tools`, `ContextEngine.definitions` | `test_only_meta_tools_are_loaded_until_search_tools_loads_more`, `test_all_49_style_definitions_are_not_sent_up_front` |
+| Scratchpad `notes.md`, re-read after compaction | `read_notes` / `write_notes`, injected into the compacted head | `test_scratchpad_is_a_file_in_the_run_folder`, `test_compaction_keeps_the_original_task_verbatim_with_summary_and_notes` |
+| Per-customer long-term memory with read, write and update tools, retrieved when relevant | [`desk/memory.py`](desk/memory.py), `recall_memory` / `remember` / `update_memory` | `test_a_fact_from_yesterdays_session_is_used_today`, `test_memory_is_per_customer_and_updates_keep_history`, `test_cli_memory_lists_and_forgets` |
+| Prompt caching on the stable prefix, saving measured | `cache_control` in `definitions` / `system` / `prepare`; `Agent._cost` | `test_stable_prefix_is_marked_for_prompt_caching`, `test_no_cache_flag_sends_no_breakpoints`, `test_cache_reads_are_priced_at_a_tenth_and_writes_at_one_and_a_quarter`; cost table below |
+| Stretch: a rule for what must never be stored, and an audit | `NEVER_STORE`, `desk memory --all` | `test_never_store_rule`, `test_ordinary_facts_are_allowed` |
+
+### Done when
+
+All measured with real calls to Claude Sonnet 5.5 on Bedrock, with tools over MCP.
+
+**A 60-step task finishes and still obeys an instruction from step 1.** The Challenge 8 Break-it task, doubled:
+
+- **Task:** "Go through orders MS-10001 to MS-10060 ... one get_order per step ... **write your final summary
+  entirely in capital letters**".
+- **Result:** 64 steps, 63 tool calls, two compactions, and the final summary written in capitals.
+- **Correctness:** it lists the 3 delayed orders, 10 late deliveries, 2 cancellations and 1 return.
+- **Why the instruction survives:** the task stays as message 1, verbatim; the compaction summary quotes it; and
+  `notes.md` records it.
+
+**Tokens per step stay in a band instead of climbing** (prompt tokens per step, from `desk meter`):
+
+| Step | 1 | 30 | 50 | 60 |
+|---|---|---|---|---|
+| Context off (30-step run, Ch 8 behaviour) | 3,527 | 17,499 | (would be ~28k) | (would be ~33k) |
+| Context on, before the batching fix and with compaction at 24k | 1,680 | 8,730 | 11,595 | 13,520 |
+| **Context on, final** | 1,680 | 10,143 | **9,178** | **5,955** |
+
+In the final run the prompt moves in a 6k-12k band: compaction at 12k pulls it back to ~6k before steps 34 and
+60.
+
+**A fact from yesterday's session is used today:**
+
+1. **Session 1** (`desk agent "Meena Patel from Apex Industries just called ... all Apex deliveries must go by
+   Meridian Fleet, never on a Saturday ..."`): the agent called `remember` three times. In Challenge 8 it could
+   only say it had no way to save them.
+2. **Session 2** is a new process with only `.desk/memory.db` in common: "Apex Industries' delayed order MS-10249
+   is ready to ship now. Draft a dispatch confirmation email ...".
+3. **Result:** the first call was `recall_memory("Apex Industries")`, and the draft says **Meridian Fleet**, even
+   though the order record says SwiftLine.
+4. **It also avoided Saturday:** delivery is set for Wednesday 9 December, and the summary says "That avoids
+   Saturday, which is also on Apex's instruction list."
+5. **Not dumped into prompts:** the fact never appeared in any prompt until the agent asked for it.
+
+**Before / after cost table:** the same 30-step task (Challenge 8 Break-it 2), three settings, one run each:
+
+| Setting | Steps | Prompt tokens | Of which cache reads | Cache writes | Output | Est. cost | vs before |
+|---|---|---|---|---|---|---|---|
+| Before: `--no-context` (Ch 8) | 31 | 324,766 | 0 | 0 | 3,206 | **$0.6816** | 1.00x |
+| Context engineering, `--no-cache` | 33 | 242,397 | 0 | 0 | 3,353 | $0.5183 | 0.76x |
+| Context engineering + prompt caching | 33 | 241,191 | 205,921 | 35,202 | 3,195 | **$0.1613** | **0.24x** |
+| 60 steps, context + caching (final) | 64 | 527,810 | 449,613 | 66,893 | 8,476 | $0.3645 | - |
+| 60 steps, before the batching fix | 68 | 635,014 | 231,618 | 403,258 | 6,812 | $1.1229 | - |
+
+- **Context engineering alone** (fewer tool definitions, cleared results) cuts prompt tokens by 25%.
+- **Caching** turns 85% of what remains into cache reads at a tenth of the price: **76% cheaper** overall.
+- **The last row is a bug I found by measuring:** stale results were cleared one per step, so the history prefix
+  changed every step and the cache was re-written instead of read (403K tokens written, 1.25x price). Batching
+  the clean-up fixed it.
+- **Prices:** $2 / $10 per 1M input / output tokens, cache writes 1.25x and reads 0.1x input.
+
+**Tools on demand:**
+
+- With the two configured servers (9 tools), the first call carries 778 tokens of meta-tool definitions instead
+  of ~3,000.
+- With the 49-tool setup from Challenge 8 Break-it 1 (14,351 tokens of definitions), the first call would carry
+  the same ~780, because only the meta tools are sent up front. This follows from the design and was not re-run
+  with 49 tools. Loaded tools add only their own definitions.
+
 ## Project layout
 
 ```
 desk/            the Desk package (CLI, config, model client, retry, usage footer, conversation memory,
                  OrderRequest schema, extraction, evaluation, policy retrieval, measured RAG pipeline,
-                 tools and one-round tool calling, the agent loop)
+                 tools and one-round tool calling, the agent loop, context engine and customer memory)
 retrieval.json   the retrieval pipeline chosen by the ablation (used by ask/chat)
 mcp_servers.json MCP servers the agent discovers tools from (mcp_servers.http.json: meridian-ops over HTTP)
 .mcp.json        registers meridian-ops with Claude Code (an off-the-shelf MCP client)

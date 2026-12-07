@@ -32,3 +32,6 @@ runs/
 .env
 *.csv.bak
 jegan-hackathon*.csv
+
+# Challenge 9: long-term customer memory (local data)
+.desk/

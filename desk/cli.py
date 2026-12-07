@@ -11,6 +11,10 @@
     desk tool-selection   Challenge 6 stretch: does the model pick the right tool? (--degrade TOOL to compare)
     desk agent "task"     Challenge 7: the agent loop - tools until done, with step / token / cost / time limits.
                           Challenge 8: tools are discovered from the MCP servers in mcp_servers.json.
+                          Challenge 9: context engineering (tools on demand, stored results, compaction,
+                          scratchpad, customer memory, prompt caching); --no-context for the Ch 8 loop.
+    desk meter TRACE      Challenge 9: the per-step context budget of an agent run.
+    desk memory           Challenge 9: audit (or --forget) the long-term customer memory.
     desk mcp-server       Challenge 8: run the meridian-ops MCP server (stdio or Streamable HTTP with tokens).
     desk mcp-tools        Challenge 8: list the tools, resources and prompts the configured MCP servers offer.
     desk mcp-lb           Challenge 8 stretch: round-robin load balancer in front of several HTTP servers.
@@ -41,6 +45,8 @@ from desk.rag_eval import (AzureJudge, by_type, format_ablation, load_golden, ru
                            score_retrieval)
 from desk.retrieval import CONFIG_FILE, Pipeline, RetrievalConfig, load_config, save_config
 from desk.agent import Agent, Budget, format_step
+from desk.context import ContextConfig, ContextEngine
+from desk.memory import MemoryStore
 from desk.tool_calling import first_tools, run_one_round
 from desk.tools import ToolBox, ToolError
 from desk.retry import DeskError, StreamInterrupted
@@ -189,7 +195,24 @@ def build_parser():
     ag.add_argument("--mcp-config", default="mcp_servers.json", help="MCP servers to discover tools from")
     ag.add_argument("--local-tools", action="store_true",
                     help="use the built-in Challenge 7 tools instead of MCP servers")
+    c = ContextConfig()
+    ag.add_argument("--no-context", action="store_true",
+                    help="Challenge 8 behaviour: every tool, the raw history and full results in every call")
+    ag.add_argument("--compact-at", type=int, default=c.compact_at,
+                    help=f"compact the history past this many prompt tokens (default {c.compact_at:,})")
+    ag.add_argument("--all-tools", action="store_true", help="load every tool definition up front (no search_tools)")
+    ag.add_argument("--no-cache", action="store_true", help="do not mark the stable prefix for prompt caching")
+    ag.add_argument("--memory", default=".desk/memory.db", help="long-term customer memory (default .desk/memory.db)")
+    ag.add_argument("--no-memory", action="store_true", help="no long-term memory tools")
     _add_common_options(ag)
+
+    mem = sub.add_parser("memory", help="audit the long-term customer memory")
+    mem.add_argument("--memory", default=".desk/memory.db")
+    mem.add_argument("--all", action="store_true", help="include replaced and forgotten facts")
+    mem.add_argument("--forget", type=int, metavar="ID", help="forget one fact")
+
+    me = sub.add_parser("meter", help="print the per-step context budget of an agent trace (Challenge 9)")
+    me.add_argument("trace", help="a runs/agent-*.jsonl trace")
 
     ms = sub.add_parser("mcp-server", help="run the meridian-ops MCP server")
     ms.add_argument("--transport", choices=["stdio", "http"], default="stdio")
@@ -351,6 +374,10 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
         return 0
     if args.command == "mcp-tools":
         return run_mcp_tools(args, console, mcp_factory)
+    if args.command == "memory":
+        return run_memory(args, console)
+    if args.command == "meter":
+        return run_meter(args, console)
 
     try:
         settings = load_settings(args.model, args.max_tokens, getattr(args, "history_limit", None))
@@ -445,9 +472,21 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
         toolbox.add_agent_tools(outbox=args.outbox, todo=args.todo, carrier=carrier)
     console.out(f"Agent | model: {settings.model} | tools: {', '.join(toolbox.tools)}")
     console.out(f"Limits: {budget.max_steps} steps, {budget.max_tokens:,} tokens, ${budget.max_cost:.2f}, "
-                f"{budget.timeout_seconds:.0f}s\n")
+                f"{budget.timeout_seconds:.0f}s")
+    context = None
+    if not getattr(args, "no_context", True):  # Challenge 9
+        config = ContextConfig(compact_at=args.compact_at, tools_on_demand=not args.all_tools, cache=not args.no_cache)
+        memory = None if args.no_memory else MemoryStore(args.memory)
+        context = ContextEngine(toolbox, llm, config, memory=memory, sleep=sleep, on_retry=on_retry,
+                                on_event=lambda kind, detail: console.err(f"         [{kind}] {detail}"))
+        console.out(f"Context: tools {'on demand' if config.tools_on_demand else 'all loaded'} | results over "
+                    f"{config.result_max_chars:,} chars stored | compact at {config.compact_at:,} tokens | cache "
+                    f"{'on' if config.cache else 'off'} | memory {'off' if memory is None else args.memory}")
+    else:
+        console.out("Context: off (Challenge 8 behaviour)")
+    console.out("")
     agent = Agent(llm, toolbox, settings, budget, todo=args.todo, sleep=sleep, on_retry=on_retry,
-                  on_step=lambda s: console.err(format_step(s)))
+                  on_step=lambda s: console.err(format_step(s)), context=context)
     try:
         run = agent.run(args.task)
     except DeskError as exc:
@@ -458,7 +497,54 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
     console.out("-" * 72 + f"\nstopped: {run.stop_reason} | steps: {len(run.steps)} | tool calls: {run.tool_calls} | "
                 f"drafts saved: {len(drafts)}\n"
                 f"tokens in: {run.input_tokens:,} | tokens out: {run.output_tokens:,} | time: {run.seconds:.1f}s | "
-                f"est. cost: ${run.cost:.4f}" + (f"\ntrace: {run.trace_path}" if run.trace_path else ""))
+                f"est. cost: ${run.cost:.4f}"
+                + (f"\ncache read: {run.cache_read_tokens:,} | cache write: {run.cache_write_tokens:,} | compactions: "
+                   f"{context.compactions} | results cleared: {context.cleared} | stored: {context.offloaded} | "
+                   f"tools loaded: {', '.join(context.loaded) or '-'}" if context else "")
+                + (f"\ntrace: {run.trace_path}" if run.trace_path else ""))
+    return 0
+
+
+# --- Challenge 9 ----------------------------------------------------------------------------------
+def run_memory(args, console):
+    store = MemoryStore(args.memory)
+    if args.forget is not None:
+        from desk.memory import MemoryError_
+        try:
+            store.update(args.forget, forget=True, source="desk memory --forget")
+        except MemoryError_ as exc:
+            console.err(f"Error: {exc.message}")
+            return 2
+        console.out(f"forgot memory {args.forget}")
+        return 0
+    rows = store.all(include_inactive=args.all)
+    for r in rows:
+        state = "" if r["active"] else (f"  (replaced by {r['replaced_by']})" if r["replaced_by"] else "  (forgotten)")
+        console.out(f"{r['id']:>4}  {r['customer']:<28} {r['kind']:<11} {r['fact']}{state}\n"
+                    f"      created {r['created']} | updated {r['updated']} | source {r['source'] or '-'}")
+    console.out(f"{len(rows)} fact(s)")
+    return 0
+
+
+def run_meter(args, console):
+    try:
+        lines = [json.loads(l) for l in Path(args.trace).read_text(encoding="utf-8").splitlines() if l.strip()]
+    except (OSError, ValueError) as exc:
+        console.err(f"Error: could not read {args.trace}: {exc}")
+        return 2
+    steps = [l for l in lines if "number" in l]
+    console.out(f"{'step':>4} {'prompt':>8} {'system':>7} {'tools':>7} {'history':>8} {'results':>8} "
+                f"{'cache rd':>9} {'cache wr':>9} {'out':>6} {'total $':>8}  calls")
+    for s in steps:
+        m = s.get("meter") or {}
+        calls = ", ".join(c["tool"] for c in s["calls"]) or s.get("text", "")[:30]
+        console.out(f"{s['number']:>4} {s['input_tokens']:>8,} {m.get('system', 0):>7,} {m.get('tools', 0):>7,} "
+                    f"{m.get('history', 0):>8,} {m.get('tool_results', 0):>8,} {s.get('cache_read', 0):>9,} "
+                    f"{s.get('cache_write', 0):>9,} {s['output_tokens']:>6,} {s['total_cost']:>8.4f}  {calls[:60]}")
+    end = lines[-1]
+    console.out(f"\n{end.get('steps')} steps | {end.get('input_tokens', 0):,} in | {end.get('output_tokens', 0):,} out | "
+                f"cache read {end.get('cache_read_tokens', 0):,} | cache write {end.get('cache_write_tokens', 0):,} | "
+                f"${end.get('cost_usd', 0):.4f} | compactions {end.get('compactions', '-')}")
     return 0
 
 
