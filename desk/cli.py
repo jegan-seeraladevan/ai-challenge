@@ -227,6 +227,11 @@ def build_parser():
     me = sub.add_parser("meter", help="print the per-step context budget of an agent trace (Challenge 9)")
     me.add_argument("trace", help="a runs/agent-*.jsonl trace")
 
+    tr = sub.add_parser("trace", help="print an OpenTelemetry trace as a tree, or list recent traces (Challenge 13)")
+    tr.add_argument("trace_id", nargs="?", help="a trace id (or its first characters); omit to list traces")
+    tr.add_argument("--file", help="spans file (default runs/traces/spans.jsonl)")
+    tr.add_argument("--last", type=int, default=15, help="how many traces to list (default 15)")
+
     ms = sub.add_parser("mcp-server", help="run the meridian-ops MCP server")
     ms.add_argument("--transport", choices=["stdio", "http"], default="stdio")
     ms.add_argument("--host", default="127.0.0.1")
@@ -240,6 +245,8 @@ def build_parser():
     add_refund_parser(sub, _add_common_options)
     from desk.multi.cli import add_parsers as add_multi_parsers
     add_multi_parsers(sub, _add_common_options)
+    from desk.evals.cli import add_parser as add_eval_parser
+    add_eval_parser(sub, _add_common_options)
 
     lb = sub.add_parser("mcp-lb", help="round-robin load balancer for MCP Streamable HTTP servers")
     lb.add_argument("--port", type=int, default=8770)
@@ -289,6 +296,11 @@ def _default_toolbox():
             state["pipeline"] = pipeline
         return state["pipeline"].search(query, rag_top_k())
     return ToolBox(policy_search=policy_search)
+
+
+def _eval_judge():
+    from desk.evals.judge import RubricJudge
+    return RubricJudge()
 
 
 def _default_judge():
@@ -376,6 +388,20 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     _load_env()
     args = build_parser().parse_args(argv)
     console = Console(getattr(args, "transcript", None))
+    if args.command == "trace" or (args.command == "eval" and args.eval_command != "run"):
+        return _main(args, argv, console, llm_factory, sleep, input_fn, index_factory, pipeline_factory,
+                     judge_factory, toolbox_factory, mcp_factory)
+    from desk import telemetry  # Challenge 13: every model-using command is traced
+    telemetry.init()
+    try:
+        return _main(args, argv, console, llm_factory, sleep, input_fn, index_factory, pipeline_factory,
+                     judge_factory, toolbox_factory, mcp_factory)
+    finally:
+        telemetry.flush()
+
+
+def _main(args, argv, console, llm_factory, sleep, input_fn, index_factory, pipeline_factory, judge_factory,
+          toolbox_factory, mcp_factory):
     shown = " ".join(shlex.quote(a) for a in (argv if argv is not None else sys.argv[1:]))
     console.log(f"\n# {datetime.now().isoformat(timespec='seconds')}\n$ desk {shown}")
     if args.command == "eval-extract":  # reads files only: needs no model settings
@@ -399,6 +425,11 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     if args.command == "audit-score":
         from desk.multi.cli import run_score
         return run_score(args, console)
+    if args.command == "trace":
+        return run_trace(args, console)
+    if args.command == "eval" and args.eval_command != "run":
+        from desk.evals.cli import run_eval as run_eval_suite
+        return run_eval_suite(args, console)  # reading results needs no model
     if args.command == "refund" and args.refund_command not in ("submit", "worker", "replay"):
         from desk.workflow.cli import run_refund
         return run_refund(args, console, None)  # no model needed to decide, list or read timelines
@@ -419,6 +450,11 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     def on_retry(attempt, max_attempts, reason, delay):
         console.err(f"! Attempt {attempt}/{max_attempts} failed: {reason}. Retrying in {delay:.1f}s ...")
 
+    if args.command == "eval":
+        from desk.evals.cli import run_eval as run_eval_suite
+        return run_eval_suite(args, console, llm, settings, toolbox_factory(),
+                        pipeline_factory=lambda: Pipeline(rag_dir(), load_config()),
+                        judge_factory=_eval_judge)
     if args.command == "audit":
         from desk.multi.cli import run_audit
         return run_audit(args, llm, settings, console, toolbox_factory())
@@ -443,6 +479,33 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     if args.command in ("eval-retrieval", "ablation", "eval-answers"):
         return run_rag_eval(args, llm, console, sleep, pipeline_factory, judge)
     return run_chat(args, llm, settings, console, on_retry, sleep, input_fn, retrieval)
+
+
+# --- Challenge 13 ---------------------------------------------------------------------------------
+def run_trace(args, console):
+    from desk import telemetry
+    spans = telemetry.load_spans(args.file)
+    if not spans:
+        console.err(f"no spans in {args.file or 'runs/traces/spans.jsonl'}")
+        return 1
+    if not args.trace_id:  # list the latest traces: root span, start, duration, cost
+        roots = [s for s in spans if not s["parent_id"]]
+        roots.sort(key=lambda s: s["start"])
+        for s in roots[-args.last:]:
+            a = s["attributes"]
+            when = datetime.fromtimestamp(s["start"] / 1e9).strftime("%Y-%m-%d %H:%M:%S")
+            cost = sum(x["attributes"].get("desk.cost_usd", 0) for x in spans
+                       if x["trace_id"] == s["trace_id"] and x["name"].startswith("chat "))
+            console.out(f"{s['trace_id']}  {when}  {(s['end'] - s['start']) / 1e9:7.1f}s  ${cost:.4f}  "
+                        f"{s['status']:<5} {s['name']}  {str(a.get('input.value', ''))[:60]}")
+        return 0
+    mine = [s for s in spans if s["trace_id"].startswith(args.trace_id)]
+    if not mine:
+        console.err(f"no trace {args.trace_id}")
+        return 1
+    console.out(f"trace {mine[0]['trace_id']}  ({len(mine)} spans)")
+    console.out(telemetry.format_tree(mine))
+    return 0
 
 
 # --- Challenge 8 ----------------------------------------------------------------------------------

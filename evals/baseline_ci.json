@@ -1,0 +1,19 @@
+{
+  "slice": "ci",
+  "pass_rate": 0.9429,
+  "trials": 35,
+  "pass_every_time": {
+    "agent-01": true,
+    "agent-02": true,
+    "agent-04": true,
+    "agent-06": true,
+    "agent-08": false,
+    "agent-12": false,
+    "extract-01": true,
+    "extract-02": true,
+    "policy-01": true,
+    "policy-02": true,
+    "wf-01": true,
+    "wf-02": true
+  }
+}

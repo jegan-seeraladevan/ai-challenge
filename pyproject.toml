@@ -9,10 +9,12 @@ description = "Desk: customer-operations assistant for Meridian Supply Co. (Agen
 requires-python = ">=3.10"
 dependencies = ["boto3>=1.34", "python-dotenv>=1.0", "pydantic>=2.6", "chromadb>=1.0", "rank-bm25>=0.2",
                 "fastembed>=0.5", "openai>=1.40", "mcp>=2.3,<3", "mcp-server-fetch>=2026.11", "uvicorn>=0.30",
-                "a2a-sdk[http-server]>=1.4,<2"]
+                "a2a-sdk[http-server]>=1.4,<2", "opentelemetry-sdk>=1.30",
+                "opentelemetry-exporter-otlp-proto-http>=1.30"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3,<9"]  # pytest 9.2.0 crashes at startup (NodeId._str_cache AttributeError)
+phoenix = ["arize-phoenix>=20"]  # the local trace UI (Challenge 13): python -m phoenix.server.main serve
 
 [project.scripts]
 desk = "desk.cli:run"

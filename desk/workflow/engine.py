@@ -222,8 +222,19 @@ class Engine:
 
     def execute(self, run_id, registry, services):
         """Run (or resume) one claimed run until it finishes or waits. Returns the final status."""
+        from desk import telemetry
         run = self.run_row(run_id)
         ctx = Context(self, run)
+        with telemetry.span(f"workflow {run['workflow']}", "CHAIN", **{
+                "desk.workflow": run["workflow"], "desk.run_id": run_id, "desk.replay_of": run["parent"],
+                "desk.worker": self.worker, "input.value": run["input"]}) as s:
+            status = self._execute(run_id, run, ctx, registry, services)
+            telemetry.set_attrs(s, {"desk.status": status})
+            if status == "failed":
+                s.set_status(telemetry.Status(telemetry.StatusCode.ERROR, "workflow failed"))
+            return status
+
+    def _execute(self, run_id, run, ctx, registry, services):
         try:
             result = registry[run["workflow"]](ctx, services)
             self._set_status(run_id, "completed", result)
@@ -347,6 +358,13 @@ class Context:
         done = self._checkpoint(name)
         if done and done["status"] == "done":
             return json.loads(done["output"])
+        from desk import telemetry
+        with telemetry.span(f"step {name}", "CHAIN", **{"desk.step": name, "desk.seq": seq}) as s:
+            output = self._run_step(name, fn, seq, done, retries, backoff)
+            telemetry.set_attrs(s, {"output.value": output})
+            return output
+
+    def _run_step(self, name, fn, seq, done, retries, backoff):
         e = self.engine
         e.heartbeat(self.run_id)
         started = _now(e.clock)
@@ -392,7 +410,8 @@ class Context:
                 results[name] = self.step(name, fn, **kw)
             except BaseException as exc:  # noqa: B902 - re-raised below
                 errors[name] = exc
-        threads = [threading.Thread(target=go, args=(n, f)) for n, f in steps.items()]
+        from desk.telemetry import in_context
+        threads = [threading.Thread(target=in_context(go), args=(n, f)) for n, f in steps.items()]
         for t in threads:
             t.start()
         for t in threads:

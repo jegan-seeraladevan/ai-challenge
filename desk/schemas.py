@@ -67,7 +67,9 @@ class OrderRequest(BaseModel):
     line_items: list[LineItem] = Field(description="Products the customer wants to order or return. Empty if none.")
     order_refs: list[str] = Field(description="Meridian order IDs mentioned in the email, written as MS-12345.")
     requested_date: date | None = Field(description="The date the customer needs the goods or a resolution by, as YYYY-MM-DD. "
-                                                    "Resolve relative dates ('by Friday') using the email's Date header. null if none.")
+                                                    "Resolve relative dates ('by Friday') using the email's Date header. null if none. "
+                                                    "A deadline for a reply, quote, update or confirmation ('please reply by tomorrow', "
+                                                    "'I need an update by end of day') is NOT a requested date: use null.")
     urgency: Urgency = Field(description="high if urgent, ASAP, production stopped or escalating; low if the customer says there is no rush; otherwise normal.")
     confidence: float = Field(description="Your confidence from 0 to 1 that this extraction is correct and complete. Lower it for vague or ambiguous emails.")
     summary: str = Field(description="One sentence: what the customer wants.")

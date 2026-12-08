@@ -154,7 +154,8 @@ class Audit:
         self.on_event(f"[{role}] {len(todo)} worker(s), up to {self.concurrency} at a time")
         lines = []
         with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
-            for result in pool.map(lambda kv: self._one_worker(role, kv[0], kv[1]), todo.items()):
+            from desk.telemetry import in_context
+            for result in pool.map(in_context(lambda kv: self._one_worker(role, kv[0], kv[1])), todo.items()):
                 lines.append(result.status_line())
         mine = [self._last_result(w) for w in todo]
         findings = sum(len((r.report or {}).get("findings", [])) for r in mine if r)

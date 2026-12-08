@@ -56,7 +56,8 @@ def _stream_error(event):
 class BedrockLLM:
     def __init__(self, settings, client=None, fault=None):
         self.settings = settings
-        self.client = client if client is not None else make_bedrock_client(settings)
+        from desk.telemetry import TracedClient  # Challenge 13: every invoke_model is a `chat` span
+        self.client = TracedClient(client if client is not None else make_bedrock_client(settings), settings)
         self.fault = fault
 
     def _body(self, system, messages, temperature=None):

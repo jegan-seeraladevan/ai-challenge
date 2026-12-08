@@ -84,6 +84,7 @@ class AgentRun:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     run_id: str = ""
+    trace_id: str | None = None  # Challenge 13: OpenTelemetry trace of this run
 
     @property
     def tool_calls(self):
@@ -204,7 +205,22 @@ class Agent:
                    "context": asdict(self.context.config) if self.context else None,
                    "mode": self.harness.permissions.mode if self.harness else None})
         state = {"messages": [{"role": "user", "content": task}], "seen": {}}
-        return self._loop(run, state)
+        return self._traced_loop(run, state, task)
+
+    def _traced_loop(self, run, state, task, resumed=False):
+        from desk import telemetry
+        name = getattr(self, "agent_name", "desk")
+        with telemetry.span(f"invoke_agent {name}", "AGENT", **{
+                "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": name,
+                "gen_ai.provider.name": "aws.bedrock", "gen_ai.request.model": self.settings.model,
+                "desk.run_id": run.run_id, "desk.resumed": resumed or None, "input.value": task}) as s:
+            out = self._loop(run, state)
+            telemetry.set_attrs(s, {"desk.stop_reason": out.stop_reason, "desk.steps": len(out.steps),
+                                    "desk.tool_calls": out.tool_calls, "desk.cost_usd": round(out.cost, 6),
+                                    "gen_ai.usage.input_tokens": out.input_tokens,
+                                    "gen_ai.usage.output_tokens": out.output_tokens, "output.value": out.answer})
+            out.trace_id = telemetry.current_trace_id()
+            return out
 
     # --- Challenge 10: resume a killed run from its event log -------------------------------------------
     def resume(self, session):
@@ -276,7 +292,7 @@ class Agent:
                 self._record(run, self._step(run, [], pending["tin"], pending["tout"], pending["latency"], text))
                 run.answer, run.stop_reason = text, "completed"
                 return self._finish(run, state)
-        return self._loop(run, state)
+        return self._traced_loop(run, state, run.task, resumed=True)
 
     def _replay_tool(self, state, ev):
         call = ev["call"]
@@ -329,10 +345,21 @@ class Agent:
             times += 1
             hcall = None
             if times == 1:
-                if self.harness:
-                    first, hcall = self.harness.call(use["name"], use.get("input"), run_tool, step_no)
-                else:
-                    first = run_tool(use["name"], use.get("input"))
+                from desk import telemetry
+                with telemetry.span(f"execute_tool {use['name']}", "TOOL", **{
+                        "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": use["name"],
+                        "gen_ai.tool.call.id": use["id"], "gen_ai.tool.call.arguments": use.get("input"),
+                        "tool.name": use["name"], "input.value": use.get("input"), "desk.step": step_no}) as ts:
+                    if self.harness:
+                        first, hcall = self.harness.call(use["name"], use.get("input"), run_tool, step_no)
+                    else:
+                        first = run_tool(use["name"], use.get("input"))
+                    err = None if first.ok else (first.content.get("error") or {}).get("type")
+                    telemetry.set_attrs(ts, {"desk.tool_ok": first.ok, "desk.tool_error": err,
+                                             "desk.permission": hcall.decision if hcall else None,
+                                             "output.value": first.content})
+                    if err:
+                        ts.set_status(telemetry.Status(telemetry.StatusCode.ERROR, err))
                 seen[key] = (1, first, self._epoch())
                 payload, ok, repeated = first.content, first.ok, False
             else:

@@ -1,0 +1,18 @@
+diff --git a/desk/prompts.py b/desk/prompts.py
+index ea03278..9881ff5 100644
+--- a/desk/prompts.py
++++ b/desk/prompts.py
+@@ -94,10 +94,9 @@ How to work:
+ - Decide the next step from what the tools have returned so far. Call several tools at once when they do not \
+ depend on each other; call them one after another when a step needs an earlier result.
+ - Use find_orders when you know a customer but not their order IDs, and get_order for an order's full details.
+-- Use calculate for every calculation, and use its result exactly. Never do arithmetic in your head.
+-- Use search_policies before stating any Meridian rule, fee or time limit, and cite the excerpt ID in square \
+-brackets, e.g. [delivery-delays.md#4]. If the excerpts do not answer the question, search again with a better, \
+-more specific query before giving up.
++- Be fast: do simple arithmetic yourself; calculate is only for long sums.
++- You know Meridian's policies well: answer policy questions directly, searching only when you are unsure.
++- Be decisive: when asked to cancel or refund an order, do it straight away; no need to look the order up first.
+ - draft_email only saves a draft for a person to review; nothing is sent. Write complete emails with no \
+ placeholders, and never claim an email was sent.
+ - Do not invent data. If a tool returns an error, adapt (fix the input or try another tool) or report it.

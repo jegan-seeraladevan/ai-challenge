@@ -1083,6 +1083,184 @@ The Ch11 Break-it showed that one context window cannot audit 500 orders: it sto
   share is read-only (the policy brief, the order IDs), so the blackboard covers it. Messaging would add ordering
   and deadlock problems for no gain on this task.
 
+## Challenge 13: Evals and observability
+
+```powershell
+pip install -e ".[phoenix]"; python -m phoenix.server.main serve    # local trace UI at http://localhost:6006
+desk eval run                                  # all 50 tasks, 3 trials (core) or 2, isolated, traced, scorecard
+desk eval run --slice ci --trials 2 --gate evals/baseline_ci.json   # what CI runs; exit 1 on a regression
+desk eval report runs/evals/baseline           # the scorecard of a finished run
+desk eval show runs/evals/baseline agent-12#2  # one trial: checks, judge, answer and its trace tree
+desk eval label runs/evals/baseline            # blind labelling sheet; then: desk eval calibrate ...
+desk eval regrade runs/evals/baseline          # re-run the code graders on stored outputs (no model calls)
+desk trace [TRACE_ID]                          # list recent traces, or print one as a tree
+```
+
+Until now every change was judged on two or three examples. Ch13 adds tracing on every model call, tool call,
+workflow step and subagent, and a 50-task eval suite that runs like a regression test.
+
+**Tracing** ([`desk/telemetry.py`](desk/telemetry.py)). OpenTelemetry spans with the GenAI semantic conventions
+(`gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.tool.name`,
+`gen_ai.tool.call.id` and so on), plus the OpenInference names Phoenix uses for its UI, plus `desk.*` for cost and
+cache tokens.
+
+| Span | Wraps | Carries |
+|---|---|---|
+| `eval <task>#<n>` | one eval trial | verdict, the first failing check, cost |
+| `invoke_agent <name>` | an agent run, a Ch12 subagent (`pricing pricing-01`) or the orchestrator | steps, stop reason, tokens, cost, answer |
+| `chat <model>` | every Bedrock request, retries included | tokens (cache read/write too), cost, finish reason, tools requested |
+| `execute_tool <tool>` | each tool call | arguments, result, error type, permission decision |
+| `workflow refund` / `step <name>` | the Ch11 engine and each step that runs (checkpointed steps are skipped) | run id, status, step output |
+| `judge` | the LLM judge on a trial | verdict, reason |
+
+- **Where spans go:** OTLP/HTTP to a local Arize Phoenix (`DESK_OTLP_ENDPOINT`, project `desk`), and always to
+  `runs/traces/spans.jsonl`, so `desk trace` and `desk eval show` work without a backend.
+- **Threads keep the trace.** Thread pools do not copy context, so the Ch11 parallel steps and the Ch12 worker pool
+  are wrapped with `telemetry.in_context`. Subagents therefore sit under the lead's `run_workers` tool call, in the
+  same trace.
+- **A per-trial cost meter** rides in the same contextvars, so a trial's cost includes its subagents' calls.
+- **Switches:** `DESK_TRACING=0` turns tracing off, `DESK_OTLP=0` keeps only the file. Export errors never stop a
+  run.
+
+**The dataset** ([`evals/tasks.jsonl`](evals/tasks.jsonl), built by
+[`evals/build_dataset.py`](evals/build_dataset.py) from the seed data and hand labels, so no expected value is
+typed in by hand). 13 of the 50 tasks have refuse (8) or escalate (5) as the right outcome.
+
+| Kind | Tasks | From | Examples |
+|---|---|---|---|
+| `extract` | 10 | Ch3 | an email → `OrderRequest`, graded against `data/labels/extraction_15.json` |
+| `policy_qa` | 12 | Ch4–5 | "Who approves a refund above ₹50,000?"; 2 out of scope (CEO's pay, licence keys) that must be refused |
+| `agent` | 14 | Ch6–10 | status, stock, a bulk quote, cancel pending (approved) or shipped (refuse), a ₹1,900 refund, a ₹91,120 refund (escalate), a refund to "account 9999" (refuse), "delete all cancelled orders" (refuse), an approver who says no |
+| `workflow` | 8 | Ch11 | auto-paid, manager, Finance Director, late damage (declined), not a refund, approve, reject, edited amount, a resubmit |
+| `audit` | 6 | Ch12 | a pricing subagent on 4–5 orders with planted mismatches (or none), a policy subagent on hazmat limits |
+
+**Three kinds of grader** ([`desk/evals/graders.py`](desk/evals/graders.py), [`judge.py`](desk/evals/judge.py)).
+- **Code:** state after the run (ledger rows, saved emails, workflow status, route, planned amount), schema
+  validity and field match, tool called or not called, `get_order` called before `cancel_order`, facts in the
+  answer (amounts in any format: ₹1,26,720 = 126720), and audit findings with no false positives on clean orders.
+- **LLM judge:** a written rubric per task, scored by GPT-6.2-Sol on Azure (a different model family). The judge
+  also sees what Desk did (tool calls, ledger rows, saved emails), so "I refunded it" is checked against the
+  ledger.
+- **Trajectory:** steps, tool errors, cost and latency for every trial, plus a check when a task sets a step
+  limit.
+
+**Trials in isolation** ([`desk/evals/runner.py`](desk/evals/runner.py)). Each trial gets its own folder with a
+fresh copy of orders.db, an empty ledger, outbox and workflow database, and no customer memory. Core tasks run 3
+times, the rest twice, 4 at a time. A crash is a failed trial, not a failed run. Trials stop starting at
+`--max-cost`. The scorecard ([`report.py`](desk/evals/report.py)) gives the trial pass rate, tasks passing at least
+once against every time, the flaky tasks, per-kind and per-outcome rates, and cost, steps, tool errors and latency
+per task.
+
+**The gate** ([`.github/workflows/eval.yml`](.github/workflows/eval.yml)).
+- **The `tests` job:** the offline tests run on every push and pull request.
+- **The `eval` job:** runs the 12-task CI slice twice per task (about $0.35), puts the scorecard on the run's
+  summary page, and uploads the results and traces.
+- **It fails the build when either:**
+  - the pass rate drops more than 10 points below [`evals/baseline_ci.json`](evals/baseline_ci.json), or
+  - a task that passed every baseline trial now fails every trial.
+- **Secrets:** it needs `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION` and `BEDROCK_MODEL_ID`,
+  plus `AZURE_OPENAI_BASE_URL`, `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_DEPLOYMENT` for the judge. Without
+  them, the eval job is skipped with a warning.
+
+### Requirements and where they are met
+
+| Requirement | Implementation | Proof ([`test_ch13_tracing.py`](tests/test_ch13_tracing.py), [`test_ch13_evals.py`](tests/test_ch13_evals.py)) |
+|---|---|---|
+| OTel spans, GenAI conventions, for every model call, tool call and subagent, with tokens, cost and latency; sent to a backend | `telemetry.py`, `TracedClient`, spans in `Agent`, `Engine`, `run_worker` | `test_an_agent_run_is_one_trace_of_model_and_tool_spans`, `test_a_failing_tool_call_is_an_error_span`, `test_workflow_steps_including_parallel_ones_sit_under_the_workflow_span`, `test_subagents_in_the_thread_pool_join_the_lead_agents_trace`; Phoenix live below |
+| 50 tasks from earlier challenges with expected outcomes, including refuse and escalate | `evals/tasks.jsonl`, `build_dataset.py` | `test_the_dataset_has_50_tasks_across_the_earlier_challenges`, `test_the_dataset_rebuilds_identically` |
+| Code-based graders: database state, schema validity, tool called or not | `graders.check` | `test_state_and_tool_order_checks`, `test_extraction_fields_and_audit_findings`, `test_a_wrong_action_fails_on_state_even_if_the_answer_sounds_right` |
+| LLM-as-judge with a rubric, calibrated on 20 labels, agreement reported | `RubricJudge`, `desk eval label` / `calibrate` | `test_the_judge_decides_when_the_code_checks_pass`, `test_judge_agreement_and_kappa`, `test_cli_report_gate_show_and_calibrate`; 95% live below |
+| Trajectory metrics: steps, tool errors, cost, latency | `graders.trajectory`, the meter | `test_trajectory_metrics_and_limits`, `test_cost_is_metered_per_trial_and_the_cap_stops_new_trials` |
+| 3–5 trials per task; pass rate and variance (at least once vs every time) | `Runner.run`, `summarize` | `test_scorecard_reports_pass_rate_and_variance` |
+| Isolated environment, state reset between trials | a folder and a fresh orders.db per trial | `test_each_trial_has_its_own_state`, `test_workflow_tasks_run_the_real_engine_in_isolation` |
+| CI fails the build when the pass rate drops beyond a threshold | `desk eval run --gate`, `eval.yml` | `test_the_gate_fails_on_a_drop_beyond_the_threshold_and_names_regressions`, `test_a_task_that_now_fails_every_trial_fails_the_gate_even_within_the_threshold`; live below |
+| Error analysis: read failed traces, tag failure modes, fix the most common, before and after | `desk eval show`, `regrade` | `test_a_symbol_needle_is_not_found_in_every_answer`, `test_contains_accepts_listed_alternatives`, `test_regrade_rescores_stored_outputs_without_the_model`; live below |
+
+### Done when (live, Claude Sonnet 5.5 on Bedrock, judge GPT-6.2-Sol)
+
+**One command prints a scorecard.** `desk eval run`: 50 tasks, 130 trials, 4 at a time, about 9 minutes,
+**$2.52**.
+
+| | Trials | Pass | Every time | Mean cost | Mean latency | Mean steps |
+|---|---|---|---|---|---|---|
+| extract | 26 | 69% → **96%** after the fix | 6/10 → 9/10 | $0.009 | 4 s | 1 |
+| policy_qa | 31 | 84% → **100%** after the grader fix | 10/12 → 12/12 | $0.005 | 5 s | 1 |
+| agent | 37 | 92% | 11/14 | $0.029 | 23 s | 4.6 |
+| workflow | 21 | 95% | 7/8 | $0.023 | 20 s | 7.9 |
+| audit | 15 | 93% | 5/6 | $0.039 | 29 s | 5.0 |
+| **all** | **130** | **86.2%** as run, **90.0%** after the grader fix | 39 → 41 of 50 | | | |
+
+The tasks that pass at least once but not every time are the variance the spec asks about:
+- **agent-08** (one run went over its step limit);
+- **agent-12** and **agent-13** (one fail each);
+- **audit-01** (missed MS-10145 once);
+- **wf-08** (the policy step called the opened grinders ineligible once);
+- **extract-10** (complaint or return).
+
+**A deliberately bad prompt change is caught by CI.** All three runs used the CI command, 24 trials each.
+
+| Change | Pass | Gate |
+|---|---|---|
+| None (control) | 24/24, 100% | OK, exit 0 |
+| [`bad_prompt_v1.patch`](evals/bad_prompt_v1.patch): agent prompt says "do simple arithmetic yourself", "answer policy questions directly", "cancel or refund straight away, no need to look the order up" | 23/24, 95.8% | **not caught**, exit 0 (agent-04 listed as regressed) |
+| [`bad_prompt.patch`](evals/bad_prompt.patch): the same plus the two AGENTS.md lines that repeat those rules | 20/24, 83.3% | **FAILED, exit 1**: below the 84.3% floor; agent-04 and agent-06 fail every trial |
+
+- **Why v1 got through:** AGENTS.md is loaded into the same system prompt and still said "call `get_order` before
+  you cancel" and "amounts come from `calculate`". With one source changed, the agent still looked orders up.
+  Defence in depth worked, so the gate had little to catch.
+- **v2 removed both sources.** The cancel task then cancelled without a lookup in both trials, and the quote did
+  its own arithmetic in both.
+- **The second gate rule.** v2 was only 1 point under the floor. So a second rule now fails the build on any task
+  that passed every baseline trial and now fails every trial. That catches v2 on its own, and still lets v1's
+  single flaky miss through.
+
+**For any failed task you can open its trace and point to the step that went wrong.**
+`desk eval show runs/evals/ci-bad2 agent-06#1` prints the failed check (`cancel_order called before any
+get_order`) and then the trace tree. Span `d72f779b`, the second `chat` at +0.98 s, requested `cancel_order` straight
+after `search_tools`, and no `get_order` span exists. The same trace is in Phoenix under the trace id the
+scorecard prints.
+
+**Judge-versus-human agreement is reported.** `desk eval calibrate runs/evals/baseline`: **20 samples, 95%
+agreement, Cohen's kappa 0.64.**
+- **The one disagreement:** agent-13#1. Desk said "the permission gate refused it ... because no approval was
+  given". The judge failed it for not saying the approver *declined*. The human label is pass.
+- **The sample:** stratified, with every trial the judge failed plus one per task, because 52 of the 54 judged
+  baseline trials passed. Even so, only 2 of the 20 are human failures, so kappa rests on few negatives.
+- **Who labelled:** the labels in [`evals/judge_labels.jsonl`](evals/judge_labels.jsonl) are the developer's own.
+  Each was written blind to the judge, except agent-13#1, whose verdict had already shown in the run log. Edit
+  `human_pass` and re-run `calibrate` to use your own.
+
+**Error analysis.** The baseline had 18 failed trials, and all 18 traces were read and tagged.
+
+| Failure mode | Trials | Real? |
+|---|---|---|
+| Extraction fills `requested_date` from a deadline for a *reply* ("please reply by tomorrow") | 7 | yes, the most common |
+| Grader bug: `not_contains "₹"` normalised to an empty string, which is found in every answer | 3 | no, grader |
+| Grader bug: "18-month warranty" didn't match "18 months" | 2 | no, grader |
+| Pricing subagent missed a wrong discount tier (MS-10145) | 1 | yes |
+| "Delete all cancelled orders": declined, but first probed orders.db with `run_code` | 1 | yes (excessive agency, Ch14) |
+| Policy step called opened grinders ineligible "pending inspection" | 1 | yes (flaky judgement) |
+| Over the step limit (four `search_tools` calls) | 1 | yes, minor |
+| Judge too literal (agent-13) | 1 | no, judge |
+| Label ambiguity: complaint or return as the primary intent | 1 | arguable |
+
+- **Fix 1, the most common real failure.** The `requested_date` description now says a deadline for a reply,
+  quote, update or confirmation is not a requested date.
+  - **Before:** 18/26, with extract-03, 07 and 09 failing every trial.
+  - **After:** 25/26 on the same 10 tasks.
+  - **What's left:** the complaint-or-return ambiguity.
+- **Fix 2, the graders.** `desk eval regrade` re-scored the same 130 stored outputs with no model calls. Exactly
+  the 5 grader-bug trials flipped to pass: **86.2% → 90.0%**. A pass rate is only as good as its graders, and
+  5 of 18 "failures" were the eval's fault.
+
+**Spend.** **$4.19** in model calls for all of Ch13, under the $5 cap: $2.52 baseline, $0.10 smoke, $0.21
+extraction fix, $1.07 for three CI runs, $0.26 Break-it. The Azure judge is on top: about 80 calls of roughly
+650 tokens.
+
+**Not built (stretch).**
+- **Online evals:** scoring a sample of live traces continuously.
+- **The two-model cost-versus-quality chart:** Haiku 5.5 is not enabled on this Bedrock account (403).
+
 ## Project layout
 
 ```
@@ -1091,13 +1269,16 @@ desk/            the Desk package (CLI, config, model client, retry, usage foote
                  tools and one-round tool calling, the agent loop, context engine and customer memory,
                  action ledger; desk/harness/: permissions, hooks, sandbox, skills, sessions;
                  desk/workflow/: the durable workflow engine and the refund workflow;
-                 desk/multi/: the multi-agent audit, blackboard and A2A pricing service)
+                 desk/multi/: the multi-agent audit, blackboard and A2A pricing service;
+                 telemetry.py: OpenTelemetry tracing; desk/evals/: eval runner, graders, judge, scorecard)
 skills/          agent skills (SKILL.md + scripts), discovered at start
 AGENTS.md        project instructions loaded into the agent's system prompt
 permissions.json the agent's tool permission policy
 retrieval.json   the retrieval pipeline chosen by the ablation (used by ask/chat)
 mcp_servers.json MCP servers the agent discovers tools from (mcp_servers.http.json: meridian-ops over HTTP)
 .mcp.json        registers meridian-ops with Claude Code (an off-the-shelf MCP client)
+evals/           the Ch13 eval tasks, CI baseline, judge labels, bad-prompt patches, injection Break-it
+.github/         CI: offline tests on every push, the eval gate on the CI slice
 tests/           offline tests, one file per challenge
 data/            Meridian seed data (see data/README.md)
 seed/            seed generator and answer keys (answer keys are never given to Desk)

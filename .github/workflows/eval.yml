@@ -1,0 +1,96 @@
+# Challenge 13: the eval suite as a regression test.
+#
+# tests: the offline unit tests, on every push and pull request (no keys, no cost).
+# eval:  the 12-task CI slice against the real model, 2 trials each (about $0.35 a run), graded by code, the LLM judge
+#        and trajectory limits. The build fails when the trial pass rate drops more than 10 points below
+#        evals/baseline_ci.json. Traces and per-trial folders are uploaded, so a failed task can be opened.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION, BEDROCK_MODEL_ID      the model under test
+#   AZURE_OPENAI_BASE_URL, AZURE_OPENAI_API_KEY, AZURE_OPENAI_DEPLOYMENT                the judge
+name: eval
+
+on:
+  push:
+    branches: [main, ai-challenge, "ch13-*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      slice:
+        description: "slice to run (ci, core, all)"
+        default: ci
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q --basetemp=.pytest_tmp
+
+  eval:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+      BEDROCK_MODEL_ID: ${{ secrets.BEDROCK_MODEL_ID }}
+      AZURE_OPENAI_BASE_URL: ${{ secrets.AZURE_OPENAI_BASE_URL }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      AZURE_OPENAI_DEPLOYMENT: ${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+      DESK_OTLP: "0"            # no Phoenix in CI: spans go to runs/traces/spans.jsonl (uploaded below)
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Skip without model keys (forks)
+        if: env.AWS_ACCESS_KEY_ID == ''
+        run: echo "::warning::AWS secrets are not set; the eval job is skipped" && exit 0
+      - uses: actions/checkout@v4
+        if: env.AWS_ACCESS_KEY_ID != ''
+      - uses: actions/setup-python@v5
+        if: env.AWS_ACCESS_KEY_ID != ''
+        with:
+          python-version: "3.10"
+          cache: pip
+      - uses: actions/cache@v4
+        if: env.AWS_ACCESS_KEY_ID != ''
+        with:
+          path: |
+            ~/.cache/chroma
+            ~/.cache/fastembed
+            /tmp/fastembed_cache
+          key: models-${{ runner.os }}-v1
+      - name: Install
+        if: env.AWS_ACCESS_KEY_ID != ''
+        run: pip install -e .
+      - name: Build the policy index
+        if: env.AWS_ACCESS_KEY_ID != ''
+        run: desk ingest
+      - name: Eval (fails the build on a regression)
+        if: env.AWS_ACCESS_KEY_ID != ''
+        run: >
+          desk eval run --slice ${{ github.event.inputs.slice || 'ci' }} --trials 2 --concurrency 4 --max-cost 1.5
+          --out runs/evals/ci --gate evals/baseline_ci.json --max-drop 0.10
+      - name: Upload results and traces
+        if: always() && env.AWS_ACCESS_KEY_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-${{ github.run_id }}
+          path: |
+            runs/evals/ci/results.jsonl
+            runs/evals/ci/summary.json
+            runs/traces/spans.jsonl
+          retention-days: 14

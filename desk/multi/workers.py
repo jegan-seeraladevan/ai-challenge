@@ -294,6 +294,7 @@ def run_worker(role, worker_id, task, *, llm, settings, board, budget, policy_se
                                                        result_max_chars=40_000),
                            workdir=Path(trace_dir) / worker_id)
     agent = Agent(llm, toolbox, settings, budget, today=today, trace_dir=trace_dir, context=engine)
+    agent.agent_name = f"{role} {worker_id}"  # the invoke_agent span name (Challenge 13)
     agent.system = ROLES[role][0].format(today=(today or datetime.now().date()).isoformat())
     run = agent.run(task)
     calls = {}
