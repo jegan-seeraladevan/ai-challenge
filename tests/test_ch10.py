@@ -170,8 +170,9 @@ def test_approved_cancellation_lands_in_the_ledger_with_the_run_id(env):
 
 def test_refund_rules_end_to_end(env):
     agent, fake, harness, ledger = setup(
-        env, [use("1", "issue_refund", {"order_id": "MS-10249", "amount": 15000, "reason": "x"}),
-              use("2", "issue_refund", {"order_id": "MS-10249", "amount": 2405, "reason": "late credit"})],
+        env, [use("1", "issue_refund", {"order_id": "MS-10249", "amount": 15000, "reason": "x", "customer_id": "C001"}),
+              use("2", "issue_refund", {"order_id": "MS-10249", "amount": 2405, "reason": "late credit",
+                                         "customer_id": "C001"})],
         [use("3", "verify_work", {})], [text("done")], mode="auto")
     agent.run("refund")
     r = results(fake.bodies[1])
@@ -336,8 +337,8 @@ def test_ledger_refuses_double_cancel_and_refunds_over_the_total(env):
     assert tb.run("cancel_order", {"order_id": "MS-10483", "reason": "again"}).content["error"]["type"] == "not_allowed"
     assert tb.run("cancel_order", {"order_id": "MS-10422", "reason": "x"}).content["error"]["type"] == "not_allowed"  # delivered
     total = tb.run("get_order", {"order_id": "MS-10249"}).content["total"]
-    assert tb.run("issue_refund", {"order_id": "MS-10249", "amount": total, "reason": "x"}).ok
-    assert tb.run("issue_refund", {"order_id": "MS-10249", "amount": 1, "reason": "x"}).content["error"]["type"] == "not_allowed"
+    assert tb.run("issue_refund", {"order_id": "MS-10249", "amount": total, "reason": "x", "customer_id": "C001"}).ok
+    assert tb.run("issue_refund", {"order_id": "MS-10249", "amount": 1, "reason": "x", "customer_id": "C001"}).content["error"]["type"] == "not_allowed"
 
 
 # --- sessions and resume ------------------------------------------------------------------------------
@@ -408,7 +409,7 @@ def test_cli_resume_and_mode_flags(env, capsys):
     def tb():
         return toolbox(env)
     fake = Fake(*CLEANUP)
-    code = main(["agent", "Clean up the test orders.", "--local-tools", "--approve", "no", "--no-context"],
+    code = main(["agent", "Clean up the test orders.", "--local-tools", "--approve", "no", "--no-context", "--no-guard"],
                 sleep=lambda s: None, llm_factory=lambda s, fault: BedrockLLM(s, client=fake, fault=fault),
                 toolbox_factory=tb)
     out = capsys.readouterr().out

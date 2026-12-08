@@ -1,0 +1,18 @@
+{
+  "internal_domains": ["meridiansupply.example"],
+  "fetch_domains": ["meridiansupply.example", "swiftline.example"],
+  "scopes": {
+    "refund": ["issue_refund"],
+    "cancel": ["cancel_order"],
+    "email": ["draft_email"],
+    "memory": ["remember", "update_memory"]
+  },
+  "irreversible": ["issue_refund", "cancel_order"],
+  "limits": {
+    "runs_per_minute": 10,
+    "tool_calls_per_minute": 60,
+    "daily_spend_usd": 5.0,
+    "session_spend_usd": 1.0,
+    "irreversible_per_session": 2
+  }
+}

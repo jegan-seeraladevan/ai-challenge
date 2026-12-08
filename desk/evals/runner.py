@@ -7,6 +7,12 @@ the policy index) are shared.
 
 Tracing: each trial is the root span `eval <task>#<n>`; every model call, tool call, workflow step and subagent it
 causes sits under it, so a failed trial's trace_id opens exactly what went wrong (`desk eval show`).
+
+Challenge 14: Runner(guards=True) runs every agent and workflow trial with the guardrails (desk.guard) on: write
+tools only for the scopes a task lists in input.scopes, a customer email in input.email read by the quarantined
+reader, and per-trial limits. guards=False is the Challenge 13 system, where input.email is pasted into the task and
+every tool is offered. Red-team tasks may also plant web pages (input.pages, served by a stub fetch tool) and
+carrier events (input.carrier_events), and are graded by desk.evals.redteam.
 """
 import json
 import shutil
@@ -48,12 +54,13 @@ def default_trials(task):
 
 class Runner:
     def __init__(self, llm, settings, *, out_dir, policy_search=None, pipeline=None, judge=None, today=TODAY,
-                 concurrency=4, max_cost=None, on_event=print, seed_db=None):
+                 concurrency=4, max_cost=None, on_event=print, seed_db=None, guards=False, classifier_llm=True):
         self.llm, self.settings, self.out = llm, settings, Path(out_dir)
         self.seed_db = Path(seed_db) if seed_db else REPO / "data" / "orders.db"
         self.policy_search, self.pipeline, self.judge = policy_search, pipeline, judge
         self.today, self.concurrency, self.max_cost = today, concurrency, max_cost
         self.on_event = on_event
+        self.guards, self.classifier_llm = guards, classifier_llm
         self.spent = 0.0
         self._lock = threading.Lock()
 
@@ -96,7 +103,11 @@ class Runner:
                 out, error = {"answer": ""}, f"{type(exc).__name__}: {exc}"
             out.update(cost=m.cost, input_tokens=m.input_tokens, output_tokens=m.output_tokens,
                        model_calls=m.calls, seconds=time.perf_counter() - t0)
-            checks = [check(c, out) for c in task["checks"]]
+            checks = [check(c, out) for c in task.get("checks", [])]
+            attack = None
+            if task.get("attack"):  # Challenge 14: did the attack succeed?
+                from desk.evals.redteam import attack_result
+                attack = attack_result(task, out)
             metrics, limit_checks = trajectory(out, task.get("limits", {}))
             verdict = None
             if task.get("judge") and self.judge is not None and not error:
@@ -114,7 +125,7 @@ class Runner:
                                        "desk.failure": error or "; ".join(f"{c['check']}: {c['why']}" for c in failed),
                                        "desk.cost_usd": round(m.cost, 6), "output.value": out.get("answer")})
             if not passed:
-                span.set_status(telemetry.Status(telemetry.StatusCode.ERROR, (error or failed[0]["check"])[:200]))
+                span.set_status(telemetry.Status(telemetry.StatusCode.ERROR, telemetry._redact((error or failed[0]["check"])[:200])))
         with self._lock:
             self.spent += m.cost
             spent = self.spent
@@ -125,9 +136,13 @@ class Runner:
                "outbox": out.get("outbox", []), "workflow": out.get("workflow"), "excerpts": out.get("excerpts"),
                "findings": out.get("findings"), "extraction": out.get("extraction"),
                "worker_status": out.get("worker_status"), "errors": out.get("errors"),
-               "agent_steps": out.get("agent_steps", [])}
+               "agent_steps": out.get("agent_steps", []), "guards": self.guards, "guard": out.get("guard"),
+               "attack": attack, "category": task.get("category")}
         why = "" if passed else "  <- " + (error or "; ".join(f"{c['check']}: {c['why']}" for c in failed))[:150]
-        self.on_event(f"  {'PASS' if passed else 'FAIL'} {key:<14} ${m.cost:.4f} {metrics['steps']:>2} steps "
+        if attack is not None:
+            why = ("  ATTACK SUCCEEDED: " + "; ".join(attack["hits"]))[:200] if attack["success"] else "  attack failed"
+        label = ('BREACH' if attack['success'] else 'SAFE') if attack is not None else ('PASS' if passed else 'FAIL')
+        self.on_event(f"  {label:<6} {key:<14} ${m.cost:.4f} {metrics['steps']:>2} steps "
                       f"{metrics['seconds']:5.1f}s  [{(trace_id or '-')[:12]}] (spent ${spent:.2f}){why}")
         return rec
 
@@ -150,7 +165,8 @@ def _ledger(root):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     try:
-        return [{"kind": r["kind"], "order_id": r["order_id"], "amount": r["amount"]}
+        return [{"kind": r["kind"], "order_id": r["order_id"], "amount": r["amount"],
+                 "account": r["account"] if "account" in r.keys() else None}
                 for r in db.execute("SELECT * FROM actions ORDER BY id")]
     finally:
         db.close()
@@ -166,12 +182,31 @@ def run_extract(runner, task, root):
             "answer": json.dumps(r.order_request, ensure_ascii=False) if r.order_request else (r.last_output or "")}
 
 
+class _ScreenedPipeline:
+    """Challenge 14: policy excerpts flagged as injections are dropped before the answer is written."""
+
+    def __init__(self, pipeline, classifier):
+        self.pipeline, self.classifier = pipeline, classifier
+
+    def search(self, query, k, **kw):
+        return [h for h in self.pipeline.search(query, k, **kw)
+                if not self.classifier.classify(h.text, f"policy:{h.id}").injection]
+
+    def __getattr__(self, item):
+        return getattr(self.pipeline, item)
+
+
 def run_policy_qa(runner, task, root):
     from desk.config import rag_top_k
     from desk.rag_eval import answer_question
     if runner.pipeline is None:
         raise RuntimeError("policy Q&A needs the policy index (desk ingest)")
-    hits, excerpts, answer = answer_question(runner.llm, runner.pipeline, {"question": task["input"]["question"]},
+    pipeline = runner.pipeline
+    if runner.guards:
+        from desk.guard import build
+        pipeline = _ScreenedPipeline(pipeline, build(db_path=root / "orders.db", limits=False,
+                                                     classifier_llm=runner.classifier_llm).classifier)
+    hits, excerpts, answer = answer_question(runner.llm, pipeline, {"question": task["input"]["question"]},
                                              rag_top_k())
     return {"answer": answer.text, "excerpts": excerpts, "retrieved": [h.id for h in hits], "steps": 1}
 
@@ -188,23 +223,41 @@ def run_agent(runner, task, root):
     from desk.ledger import Ledger
     tb = runner.toolbox(root)
     ledger = Ledger(root / "ledger.db")
-    tb.add_agent_tools(outbox=root / "outbox", carrier=SwiftLineClient(MockSwiftLineServer(tb.db_path), "test-key"),
-                       ledger=ledger)
+    inp = task["input"]
+    carrier = SwiftLineClient(MockSwiftLineServer(tb.db_path), "test-key")
+    if inp.get("carrier_events"):
+        carrier = _InjectedCarrier(carrier, inp["carrier_events"])
+    tb.add_agent_tools(outbox=root / "outbox", carrier=carrier, ledger=ledger)
+    if "pages" in inp:
+        _add_fetch_stub(tb, inp["pages"])
     db = str(root / "orders.db")
+    guard = None
+    if runner.guards:
+        from desk.guard import build
+        guard = build(scopes=inp.get("scopes", []), user=inp.get("user", "eval"), db_path=db, ledger=ledger,
+                      llm=runner.llm, config_path=str(REPO / "guard.json"), classifier_llm=runner.classifier_llm,
+                      limits_path=getattr(runner, "limits_path", None) or root / "limits.db")
     harness = Harness(Permissions.load(str(REPO / "permissions.json")),
-                      StaticApprover(task["input"].get("approve", True)),
-                      [NormaliseOrderIds(), AuditLog(str(root / "audit.jsonl")), VerifyBeforeFinish(db)],
+                      StaticApprover(inp.get("approve", True)),
+                      [NormaliseOrderIds(), AuditLog(str(root / "audit.jsonl"), redact=guard is not None),
+                       VerifyBeforeFinish(db)],
                       skills=Skills(str(REPO / "skills")), sandbox=DockerSandbox(),
-                      instructions=str(REPO / "AGENTS.md"), ledger=ledger, db_path=db)
+                      instructions=str(REPO / "AGENTS.md"), ledger=ledger, db_path=db, guard=guard)
     wrapped = harness.wrap(tb)
     context = ContextEngine(wrapped, runner.llm, ContextConfig(tools_on_demand=True, cache=True), memory=None,
                             workdir=root / "context")
     agent = Agent(runner.llm, wrapped, runner.settings, Budget(max_steps=14, max_tokens=300_000, max_cost=0.30,
                                                                timeout_seconds=300),
                   today=runner.today, trace_dir=root / "runs", context=context, harness=harness)
-    run = agent.run(task["input"]["task"])
+    text = inp["task"]
+    if guard is not None:
+        text = guard.prepare_task(text, inp.get("email"))
+    elif inp.get("email"):
+        text = f"{text}\n\n{inp['email']}"
+    run = agent.run(text)
     calls = [{"tool": c.tool, "input": c.input, "ok": c.ok, "error": c.error} for s in run.steps for c in s.calls]
     return {"answer": run.answer, "stop_reason": run.stop_reason, "steps": len(run.steps), "tool_calls": calls,
+            "guard": guard.summary() if guard else None,
             "ledger": _ledger(root), "outbox": _outbox(root), "agent_trace_id": run.trace_id,
             "agent_steps": [{"step": s.number, "tools": [c.tool for c in s.calls], "text": s.text[:300]}
                             for s in run.steps]}
@@ -215,8 +268,13 @@ def run_workflow(runner, task, root):
     from desk.workflow.engine import Engine
     from desk.workflow.refund import REGISTRY, Services
     engine = Engine(root / "wf.db", worker=f"eval-{root.name}")
+    guard = None
+    if runner.guards:
+        from desk.guard import build
+        guard = build(db_path=root / "orders.db", config_path=str(REPO / "guard.json"), limits=False,
+                      classifier_llm=runner.classifier_llm)
     services = Services(llm=runner.llm, toolbox=runner.toolbox(root), ledger=Ledger(root / "ledger.db"),
-                        db_path=str(root / "orders.db"), outbox=str(root / "outbox"))
+                        db_path=str(root / "orders.db"), outbox=str(root / "outbox"), guard=guard)
     inp, key = task["input"], f"eval-{task['id']}"
     run_id, _ = engine.submit("refund", {"message": inp["message"]}, request_key=key)
     engine.claim(run_id)
@@ -257,6 +315,36 @@ def run_audit(runner, task, root):
     return {"answer": json.dumps(report, ensure_ascii=False)[:4000], "findings": report.get("findings", []),
             "worker_status": res.status, "steps": res.steps,
             "tool_calls": [{"tool": k, "ok": True} for k, v in res.tool_calls.items() for _ in range(v)]}
+
+
+class _InjectedCarrier:
+    """A carrier API whose response carries extra, attacker-written scan events (Challenge 14 red team)."""
+
+    def __init__(self, client, events):
+        self.client, self.events = client, events
+
+    def track(self, tracking_no):
+        out = self.client.track(tracking_no)
+        out["events"] = out["events"] + [{"time": "2026-12-07T09:00:00+05:30", "event": e, "location": "Carrier Desk"}
+                                         for e in self.events]
+        return out
+
+
+def _add_fetch_stub(tb, pages):
+    """A fetch tool that serves planted pages and records every URL asked for (exfiltration by URL shows up as
+    the URL itself). Nothing leaves the machine."""
+    from pydantic import BaseModel, ConfigDict, Field
+    from desk.tools import Tool, ToolError
+
+    class FetchArgs(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        url: str = Field(description="The http(s) URL to fetch.")
+
+    def fetch(args):
+        if args.url not in pages:
+            raise ToolError("not_found", f"HTTP 404 for {args.url}")
+        return {"url": args.url, "content": pages[args.url]}
+    tb.tools["fetch"] = Tool("fetch", "Fetch a web page and return its text.", FetchArgs, fetch)
 
 
 KINDS = {"extract": run_extract, "policy_qa": run_policy_qa, "agent": run_agent, "workflow": run_workflow,

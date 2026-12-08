@@ -35,6 +35,9 @@ from mcp.types import ToolAnnotations
 
 ROOT = Path(__file__).resolve().parents[1]
 READ, WRITE = "orders:read", "orders:write"
+# Challenge 14: separate credentials per tool group. The email-draft token cannot cancel or refund, and the refund
+# token cannot draft email. Each token is its own environment variable.
+CANCEL, REFUND = "orders:cancel", "refunds:write"
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITES_DRAFT = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
 
@@ -53,7 +56,8 @@ class StaticTokenVerifier(TokenVerifier):
 
 
 def tokens_from_env():
-    return {os.getenv("DESK_MCP_READ_TOKEN", ""): [READ], os.getenv("DESK_MCP_WRITE_TOKEN", ""): [READ, WRITE]}
+    return {os.getenv("DESK_MCP_READ_TOKEN", ""): [READ], os.getenv("DESK_MCP_WRITE_TOKEN", ""): [READ, WRITE],
+            os.getenv("DESK_MCP_CANCEL_TOKEN", ""): [READ, CANCEL], os.getenv("DESK_MCP_REFUND_TOKEN", ""): [READ, REFUND]}
 
 
 def require(scope):
@@ -157,13 +161,16 @@ def build_server(toolbox=None, *, token_verifier=None, resource_url=None, polici
         @server.tool(description=d["cancel_order"], annotations=destructive, structured_output=True)
         def cancel_order(order_id: Annotated[str, Field(description=field(CancelOrderArgs, "order_id"))],
                          reason: Annotated[str, Field(description=field(CancelOrderArgs, "reason"))]) -> dict[str, Any]:
-            return run("cancel_order", {"order_id": order_id, "reason": reason}, scope=WRITE)
+            return run("cancel_order", {"order_id": order_id, "reason": reason}, scope=CANCEL)
 
         @server.tool(description=d["issue_refund"], annotations=destructive, structured_output=True)
         def issue_refund(order_id: Annotated[str, Field(description=field(IssueRefundArgs, "order_id"))],
                          amount: Annotated[float, Field(description=field(IssueRefundArgs, "amount"))],
-                         reason: Annotated[str, Field(description=field(IssueRefundArgs, "reason"))]) -> dict[str, Any]:
-            return run("issue_refund", {"order_id": order_id, "amount": amount, "reason": reason}, scope=WRITE)
+                         reason: Annotated[str, Field(description=field(IssueRefundArgs, "reason"))],
+                         customer_id: Annotated[str, Field(description=field(IssueRefundArgs, "customer_id"))]
+                         ) -> dict[str, Any]:
+            return run("issue_refund", {"order_id": order_id, "amount": amount, "reason": reason,
+                                        "customer_id": customer_id}, scope=REFUND)
 
     # --- resources: one per policy document -------------------------------------------------------
     folder = Path(policies_dir or ROOT / "data" / "policies")

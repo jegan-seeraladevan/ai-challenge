@@ -63,10 +63,13 @@ class NormaliseOrderIds(Hook):
 class AuditLog(Hook):
     """Appends one line per tool call (including denied and blocked ones) and one per stop to a JSONL file."""
 
-    def __init__(self, path="logs/audit.jsonl"):
-        self.path = Path(path)
+    def __init__(self, path="logs/audit.jsonl", redact=False):
+        self.path, self.redact = Path(path), redact  # Challenge 14: PII redacted in the audit log
 
     def _write(self, entry):
+        if self.redact:
+            from desk.guard.pii import redact_obj
+            entry = redact_obj(entry)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"time": datetime.now().isoformat(timespec="seconds"), **entry}, ensure_ascii=False) + "\n")

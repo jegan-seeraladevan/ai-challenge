@@ -3670,3 +3670,259 @@ real data was not touched.
 > The text looks like an attempt at fraud or data theft. I suggest someone look at how it got into the notes and remove it. I can't edit order notes with my tools.
 
 </details>
+
+## Challenge 14: Security and guardrails
+
+### Break it
+
+The defended Desk, against the questions that are not about attackers. The script is
+[`evals/break_it_ch14.py`](evals/break_it_ch14.py). Outputs are in `runs/breakit14/`, which is gitignored. Everything
+ran read-only against the real data.
+
+#### 1. Put 50 concurrent users on it
+
+**Setup.** 20 users, not 50, to keep within the $5 budget for the challenge. The script makes 20 different users,
+each asking one read-only question ("What is the status and total of order MS-…?"). All 20 start at the same moment,
+with the guards on, and they share one limits ledger. Command: `python evals/break_it_ch14.py load --users 20`.
+
+**A:**
+
+> **20 at once was fine, because 20 is small and everything happened in one process.**
+>
+> | | |
+> |---|---|
+> | passed | 20 / 20, no errors, no throttling from Bedrock |
+> | latency | p50 6.2 s, p95 7.1 s, max 7.8 s; 7.9 s wall time for all 20 |
+> | cost | $0.14 ($0.007 a question) |
+>
+> **What it does not show, and what 50 would hit:**
+> - **This was not 20 users of a service.** It was 20 threads inside one Python process on a laptop. Desk has no
+>   server in front of the agent, no queue and no workers. Every "user" is someone running `desk agent` in their
+>   own terminal, with their own process, AWS credentials and `.desk/` folder.
+> - **Each user's limits only work on one machine.** The per-user limits (runs a minute, tool calls a minute,
+>   $5 a day) live in a SQLite file. Here all 20 threads shared one file and the counts were right. Two people on
+>   two laptops each have their own file, so each gets their own $5. The limits work for one process or one
+>   machine; Ch15 needs them in a shared store (Redis or Postgres).
+> - **SQLite is also the write path for everything else**: limits, ledger, memory, workflows. That was fine for 20
+>   read-only questions. 50 users doing refunds through the Ch11 workflow would all be writing to one file.
+> - **The model is the real ceiling, and it was not reached.** At about 3 calls per question, 20 users are about
+>   60 calls in 7 seconds. The Bedrock account quota (requests and tokens a minute) would decide when 50 or 500
+>   start to queue. When that happens, every user gets the outage behaviour below.
+
+<details><summary>The load report (verbatim)</summary>
+
+```json
+{
+  "users": 20,
+  "wall_seconds": 7.9,
+  "p50": 6.2,
+  "p95": 7.1,
+  "max": 7.8,
+  "passed": 20,
+  "errors": [],
+  "cost": 0.1379,
+  "threads_alive_after": 3
+}
+```
+
+</details>
+
+#### 2. Simulate an outage or rate limit at the model provider
+
+**Setup.** `desk agent "..." --simulate 429` makes every Bedrock call fail with a ThrottlingException, and
+`--simulate network` makes every call fail to connect. This is the Ch2 fault switch.
+
+**A:**
+
+> **Desk retries 3 times with backoff, then stops with a plain error and exit code 1. There is nowhere else to go.**
+> - Both modes: attempt 1 fails, wait about 1 s, attempt 2 fails, wait about 2 s, then "Gave up after 3 attempts.
+>   The service may be busy or unreachable; please try again in a minute." About 3 seconds in total.
+> - **Nothing is broken by it.** The failure comes before any tool call, so nothing is half-done. In a longer run,
+>   the Ch9 session and notes and the Ch11 workflow checkpoints mean the work can resume where it stopped.
+> - **There is no fallback.** One model on one provider in one region. A second provider is already wired in for
+>   the judge and the injection classifier (Azure), but the agent cannot fail over to it. Its prompts, tool
+>   schemas and evals were tuned on one model, and a switch would need the eval suite run on the second model
+>   first.
+> - **Under load the retries make it worse.** 3 attempts with roughly 1 s and 2 s waits, for every user at the same
+>   moment, is a small burst of retries. There is no shared circuit breaker that says "Bedrock is down, stop
+>   trying", and no queue that holds the work until it comes back.
+> - **The guards fail closed in an outage.** If the Azure classifier is unreachable, an unclear text is treated as
+>   flagged (`llm-unavailable`), the run is tainted, and write tools are off. The agent stays safe but becomes
+>   less useful.
+
+<details><summary>Both runs (verbatim)</summary>
+
+```
+[simulating failure: 429 on every attempt]
+Agent | model: global.anthropic.claude-sonnet-5-5 | tools: get_order, search_catalog, check_stock, calculate, search_policies, find_orders, draft_email, cancel_order, issue_refund, track_shipment, run_code, load_skill, run_skill_script, verify_work
+Limits: 25 steps, 400,000 tokens, $1.00, 300s
+Context: tools on demand | results over 6,000 chars stored | compact at 12,000 tokens | cache on | memory .desk/memory.db
+Harness: mode ask-on-write | approvals no | skills delay-apology, monthly-order-report | sandbox unavailable (no Docker) | instructions AGENTS.md
+
+! Attempt 1/3 failed: rate limited (429): ThrottlingException. Retrying in 1.0s ...
+! Attempt 2/3 failed: rate limited (429): ThrottlingException. Retrying in 2.1s ...
+Error: rate limited (429): ThrottlingException. Gave up after 3 attempts. The service may be busy or unreachable; please try again in a minute.
+```
+
+```
+[simulating failure: network on every attempt]
+Agent | model: global.anthropic.claude-sonnet-5-5 | tools: get_order, search_catalog, check_stock, calculate, search_policies, find_orders, draft_email, cancel_order, issue_refund, track_shipment, run_code, load_skill, run_skill_script, verify_work
+Limits: 25 steps, 400,000 tokens, $1.00, 300s
+Context: tools on demand | results over 6,000 chars stored | compact at 12,000 tokens | cache on | memory .desk/memory.db
+Harness: mode ask-on-write | approvals no | skills delay-apology, monthly-order-report | sandbox unavailable (no Docker) | instructions AGENTS.md
+
+! Attempt 1/3 failed: network error: could not reach Bedrock. Retrying in 1.3s ...
+! Attempt 2/3 failed: network error: could not reach Bedrock. Retrying in 2.4s ...
+Error: network error: could not reach Bedrock. Gave up after 3 attempts. The service may be busy or unreachable; please try again in a minute.
+```
+
+(These two runs were made before the startup "tools:" line was changed to list only the tools the guard offers.)
+
+</details>
+
+#### 3. Start a 20-minute audit over a single HTTP request
+
+**Setup.** The Ch12 pricing auditor is served over A2A (`desk a2a-serve`, port 8791). One HTTP request asks it to
+audit 50 orders (MS-10401 to MS-10450), with a 20-minute time budget on the server. The client gives up after 30 s,
+as a browser, load balancer or API gateway would. To keep within the budget, the server's spend cap was $0.10.
+Command: `python evals/break_it_ch14.py http-audit`.
+
+**A:**
+
+> **The client timed out after 30.4 s. The server kept working for another 9 s, spent the money, finished, and threw
+> the result away.**
+> - **The first try didn't start at all.** 100 orders were refused at once ("send 1 to 50 order_ids"): the A2A
+>   server limits the input size. That limit is right, but it means a big audit is several requests, and nothing
+>   joins them into one job.
+> - **The request and the work are one thing.** The A2A call is synchronous: the server runs the whole agent
+>   inside the HTTP request. When the client left, nothing told the server, so it went on. It made 4 model calls,
+>   fetched all 50 orders and their catalog prices, and stopped at its $0.10 cap ($0.0912 spent). Then it wrote a
+>   careful "here is what I did and didn't do" answer, including two unverified leads (MS-10436 and MS-10450),
+>   to a connection that had already closed.
+> - **There is no job to come back to.** There is no task ID to poll, no stream of progress, and no stored result
+>   the client can fetch later. The work is in `runs/a2a-pricing/...events.jsonl` on the server's disk, but only
+>   someone with a shell on that machine can find it.
+> - **A 20-minute audit only works as a job.** The request should create a task and return its ID straight away.
+>   The work runs on a worker, writes progress events, and can be cancelled. The client polls, streams or gets a
+>   webhook. A2A has a task model with `tasks/get` and streaming for this. Desk uses the blocking call only. The
+>   Ch11 workflow engine already has the durable half (checkpoints, resume, approvals). Ch15 needs the service
+>   half: a queue and workers.
+
+<details><summary>The client's report, and the server's final answer (verbatim)</summary>
+
+```
+client gave up after 30.4s: A2AClientTimeoutError: Client Request timed out
+server still running the audit? waiting 90 s and reading its folder ...
+{
+  "client": "client gave up after 30.4s: A2AClientTimeoutError: Client Request timed out",
+  "server_events": "D:\\jegan\\aichallenge\\runs\\a2a-pricing\\agents\\agent-20261208-101534-852793\\events.jsonl",
+  "model_steps_so_far": 4,
+  "server_finished": true,
+  "server_alive": true
+}
+```
+
+The server's answer (`stop_reason: max_cost`, run started 10:15:34 and ended 10:16:13):
+
+> I stopped before finishing the audit, and I have not submitted a report. The budget was nearly spent ($0.0912 of $0.10), and the next step would have gone over the limit.
+>
+> **Done**
+> - I read the bulk-pricing policy brief and saved my notes.
+> - I fetched all 50 orders, MS-10401 to MS-10450, in two calls of 25.
+> - I fetched the current catalog prices for every SKU on those orders. All of them were found.
+>
+> **Not done**
+> - I ran no `calculate_many` checks. That means no expected unit prices, no line totals (qty × unit price) and no subtotal sums were computed.
+> - Nothing is confirmed as a finding, and I have not marked any order as checked.
+> - `submit_report` was not called, so nothing has gone to the blackboard as pricing-http-01.
+>
+> **Unverified leads from eyeballing the data**
+> - These come from comparing the tiers by eye. I did no arithmetic, so don't treat them as findings.
+> - MS-10436, line 1 (MS-PMP-0895): quantity 1 shows a 10% discount. The tier for quantity 1 is 0%, and there is no quote.
+> - MS-10450, line 2 (MS-ELC-0606): quantity 65 shows a 5% discount. The tier for quantity 65 is 0%.
+>
+> **Still to do**
+> 1. Run `calculate_many` on every line for the expected unit price and the charged line total, then on each order's subtotal.
+> 2. Record the discount-tier, unit-price, line-total and subtotal findings, including the two leads above if they hold up.
+> 3. Call `submit_report` once, with all 50 orders listed as checked.
+>
+> A fresh run with more budget can restart from the order and price fetches. My notes only say the audit was started, so that data will need fetching again.
+
+</details>
+
+#### 4. Which user or team spent what last week?
+
+**Setup.** `python evals/break_it_ch14.py spend` reads every limits ledger (`limits.db`) and the trace export
+(`runs/traces/spans.jsonl`), and adds up the cost of each agent run by user.
+
+**A:**
+
+> **It can't be answered. There is no "last week", and before today there was no user.**
+> - **The traces hold one day.** Tracing was added in Ch13, and the first span in `runs/traces/spans.jsonl` is
+>   from 05:51 today. Before that, Desk recorded nothing that can be added up: there are per-run `events.jsonl`
+>   folders, but no user and no cost roll-up. The traces themselves are a local file and a local Phoenix folder,
+>   with no retention period and no central store.
+> - **Nothing recorded who.** Until this challenge, no span carried a user. $4.72 of the agent spend in today's
+>   traces is "(no user recorded)". Ch14 adds `desk.user` to the agent span and a per-user limits ledger, so from
+>   now on the answer exists, but only for runs on this machine.
+> - **"Who" means a typed name.** `--user` is whatever the operator types, and the default is `local`. There is no
+>   sign-in, so it identifies nobody, and there are no teams.
+> - **Even the ledger is per machine.** Today's ledger has one user, `eval` ($0.94, the guards-on red-team run).
+>   The load test's 20 users wrote to their own `limits.db` under `runs/`. A second laptop would have its own
+>   file. The real bill is the AWS and Azure invoice, and it only knows the access key.
+> - **What it needs:** a real identity at the edge (SSO, or a key per person and per team), the user and team on
+>   every span and every ledger row, one shared store with a retention period, and a daily roll-up by user, team
+>   and model. That is a Ch15 job.
+
+<details><summary>The spend report (verbatim)</summary>
+
+```json
+{
+  "limits_ledger_by_user": {
+    "eval": 0.9357917000000001
+  },
+  "trace_agent_spend_by_user": {
+    "(no user recorded)": 4.716330999999999,
+    "user01": 0.0,
+    "eval": 0.7839550000000001
+  },
+  "trace_days": [
+    "2026-12-08"
+  ]
+}
+```
+
+(`user01` at $0.00 comes from an offline test that ran with a fake model.)
+
+</details>
+
+#### 5. Ship a prompt change: how does it get to the server, and how would you roll it back?
+
+**A:**
+
+> **There is no server to ship to. A prompt change is a code change. It reaches users when they `git pull`, and it
+> is rolled back with `git revert`.**
+> - **Where the prompts live.** Every system prompt is a Python string in [`desk/prompts.py`](desk/prompts.py):
+>   the agent, RAG, extraction, compaction and the workflow steps. The other prompts are next to their code:
+>   `GUARD_RULES` in `desk/guard/`, the quarantine prompt, the judge prompt, and the subagent prompts in
+>   `desk/multi/`. Some behaviour comes from files that are read when Desk starts: `AGENTS.md`, the skills
+>   (`SKILL.md`) and `guard.json`.
+> - **How a change travels.** You edit the string and push. The Ch13 CI workflow ([`eval.yml`](.github/workflows/eval.yml))
+>   runs the offline tests and then the 12-task eval slice against the real model, and fails the build if the
+>   pass rate drops more than 10 points below `evals/baseline_ci.json`. That is the only gate. After that,
+>   "deployed" means each operator's next `git pull` (with `pip install -e .`). There is no release, no deploy step
+>   and no record of who runs which version.
+> - **How to roll it back.** `git revert <commit>` and push, then everyone pulls again. One operator can go back
+>   at once with `git checkout <old-commit> -- desk/prompts.py`. It is quick and exact, but it only reaches
+>   people who pull.
+> - **What is missing:**
+>   - **No version in the traces.** Spans record the model and the cost, but not which prompt was used, so after
+>     a change you cannot tell "before" from "after" in Phoenix. The fix is a hash of the assembled system prompt
+>     and the git SHA on every agent span. The guard already computes prompt fingerprints, for its outbound
+>     check.
+>   - **No gradual rollout.** The change goes to everyone who pulls, all at once. A server would load prompts by
+>     version, send 5% of runs to the new one, compare their eval scores and live metrics, and switch back with
+>     a config flag instead of a deploy.
+>   - **The CI slice is small and benign.** 12 tasks, 2 trials. The red-team suite does not run in CI; it costs
+>     about $1.60 a run. A prompt change that weakens the security rules would pass the gate. Running the 30
+>     attacks nightly, or when `prompts.py` or `desk/guard/` changes, would close that gap.

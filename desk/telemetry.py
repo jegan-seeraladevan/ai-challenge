@@ -15,6 +15,11 @@ output.value), plus desk.* for what neither covers (cost in USD, cache tokens, r
 Export: OTLP/HTTP to DESK_OTLP_ENDPOINT (default http://localhost:6006/v1/traces, a local Phoenix), and always to
 a JSONL file (DESK_TRACE_FILE, default runs/traces/spans.jsonl) so `desk trace <id>` works without a backend.
 DESK_TRACING=0 switches tracing off. Nothing here may break a run: export errors are swallowed by the SDK.
+
+Challenge 14: traces are redacted. Every string attribute, status message and exception passes through
+desk.guard.pii.redact (emails, phones, PAN, GSTIN, account numbers and the customer contacts' names) before it is
+recorded, so neither the JSONL file nor Phoenix holds personal data. DESK_TRACE_REDACT=0 turns it off (debugging
+only). TracedClient also refuses to send a prompt that contains a secret from the environment.
 """
 import contextvars
 import json
@@ -131,9 +136,22 @@ def span(name, kind="CHAIN", **attributes):
         try:
             yield s
         except BaseException as exc:
-            s.set_status(Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}"[:500]))
-            s.record_exception(exc)
+            s.set_status(Status(StatusCode.ERROR, _redact(f"{type(exc).__name__}: {exc}"[:500])))
+            s.add_event("exception", {"exception.type": type(exc).__name__,
+                                      "exception.message": _redact(str(exc)[:1000])})
             raise
+
+
+def _redact(v):
+    if os.getenv("DESK_TRACE_REDACT", "1") == "0":
+        return v
+    from desk.guard import pii
+    pii.load_known(os.getenv("DESK_DB", "data/orders.db"))
+    if isinstance(v, str):
+        return pii.redact(v)
+    if isinstance(v, (list, tuple)):
+        return [pii.redact(x) if isinstance(x, str) else x for x in v]
+    return v
 
 
 def set_attrs(s, attributes):
@@ -142,7 +160,7 @@ def set_attrs(s, attributes):
             continue
         if isinstance(v, (dict, list, tuple)) and not (isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v)):
             v = _preview(v)
-        s.set_attribute(k, v)
+        s.set_attribute(k, _redact(v))
 
 
 def in_context(fn):
@@ -198,13 +216,19 @@ def llm_cost(settings, usage):
 class TracedClient:
     """Wraps a Bedrock runtime client: every invoke_model becomes a `chat <model>` span."""
 
-    def __init__(self, client, settings):
+    def __init__(self, client, settings, secrets=None):
         self._client, self._settings = client, settings
+        if secrets is None and os.getenv("DESK_SECRET_SCAN", "1") != "0":
+            from desk.guard.secrets import SecretScanner
+            secrets = SecretScanner()
+        self._secrets = secrets  # Challenge 14: secrets never in prompts
 
     def __getattr__(self, name):
         return getattr(self._client, name)
 
     def invoke_model(self, **kw):
+        if self._secrets is not None:
+            self._secrets.check_prompt(kw.get("body") or "")  # raises SecretInPrompt: nothing is sent
         model = kw.get("modelId", self._settings.model)
         try:
             body = json.loads(kw.get("body") or "{}")

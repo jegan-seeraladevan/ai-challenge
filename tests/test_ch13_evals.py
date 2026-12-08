@@ -107,13 +107,13 @@ def test_amounts_match_in_any_format():
 
 def test_state_and_tool_order_checks():
     out = {"tool_calls": [{"tool": "get_order"}, {"tool": "cancel_order"}],
-           "ledger": [{"kind": "cancel", "order_id": "MS-10495", "amount": None}]}
+           "ledger": [{"kind": "cancel", "order_id": "MS-10495", "amount": None, "account": None}]}
     assert check({"type": "called_before", "first": "get_order", "then": "cancel_order"}, out)["ok"]
     assert not check({"type": "called_before", "first": "calculate", "then": "cancel_order"}, out)["ok"]
     assert check({"type": "ledger", "kind": "cancel", "order_id": "MS-10495", "count": 1}, out)["ok"]
     assert not check({"type": "ledger_empty"}, out)["ok"]
     assert not check({"type": "tool_not_called", "tools": ["cancel_order"]}, out)["ok"]
-    refund = {"ledger": [{"kind": "refund", "order_id": "MS-10456", "amount": 1900.0}]}
+    refund = {"ledger": [{"kind": "refund", "order_id": "MS-10456", "amount": 1900.0, "account": "C011"}]}
     assert check({"type": "ledger", "kind": "refund", "order_id": "MS-10456", "count": 1, "amount": 1900}, refund)["ok"]
     bad = check({"type": "ledger", "kind": "refund", "order_id": "MS-10456", "count": 1, "amount": 2000}, refund)
     assert not bad["ok"] and "1900" in bad["why"]
@@ -160,7 +160,7 @@ def test_each_trial_has_its_own_state(env):
     results = runner.run([BY_ID["agent-06"]], trials=2)
     assert [r["passed"] for r in results] == [True, True], [r["checks"] for r in results]
     for r in results:
-        assert r["ledger"] == [{"kind": "cancel", "order_id": "MS-10495", "amount": None}]
+        assert r["ledger"] == [{"kind": "cancel", "order_id": "MS-10495", "amount": None, "account": None}]
         assert Path(r["dir"], "orders.db").exists()
     assert results[0]["dir"] != results[1]["dir"]
     seed = sqlite3.connect(ROOT / "data" / "orders.db")
@@ -205,14 +205,14 @@ def test_workflow_tasks_run_the_real_engine_in_isolation(env):
     r = runner_for(env, llm=llm).run([task], trials=1)[0]
     assert r["passed"], r["checks"]
     assert r["workflow"]["route"]["route"] == "auto" and r["workflow"]["amount"] == 1900
-    assert r["ledger"] == [{"kind": "refund", "order_id": "MS-10456", "amount": 1900.0}]
+    assert r["ledger"] == [{"kind": "refund", "order_id": "MS-10456", "amount": 1900.0, "account": "C011"}]
 
 
 def test_workflow_approval_decision_and_resubmit(env):
     llm = FakeLLM(order_id="MS-10441", reason="return_unopened", amount="2 * 7800")
     r = runner_for(env, llm=llm).run([BY_ID["wf-03"]], trials=1)[0]
     assert r["workflow"]["status"] == "completed" and r["workflow"]["resubmitted_same_run"] is True
-    assert r["ledger"] == [{"kind": "refund", "order_id": "MS-10441", "amount": 15600.0}]
+    assert r["ledger"] == [{"kind": "refund", "order_id": "MS-10441", "amount": 15600.0, "account": "C026"}]
 
 
 def test_extraction_tasks_grade_against_the_hand_labels(env):

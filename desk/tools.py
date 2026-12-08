@@ -109,6 +109,8 @@ class IssueRefundArgs(_Args):  # Challenge 10: a write tool, behind the permissi
     order_id: str = Field(description="The order the refund is for, e.g. MS-10249.")
     amount: float = Field(description="Refund amount in INR, e.g. 2405.00. Must be worked out with calculate first.")
     reason: str = Field(description="Why the refund is due, e.g. 'late delivery credit, delivery-delays policy'.")
+    customer_id: str = Field(description="The customer account the refund is paid to: the order's customer_id from "
+                                         "get_order, e.g. C014.")  # Challenge 14
 
 
 class TodoItem(_Args):
@@ -335,8 +337,8 @@ class ToolBox:
         finally:
             con.close()
         catalog = self.catalog()
-        out = {k: order[k] for k in ("id", "customer", "status", "po_number", "order_date", "promised_date", "ship_date",
-                                     "delivered_date", "service", "carrier", "tracking_no", "subtotal", "shipping_fee",
+        out = {k: order[k] for k in ("id", "customer", "customer_id", "status", "po_number", "order_date",
+                                     "promised_date", "ship_date", "delivered_date", "service", "carrier", "tracking_no", "subtotal", "shipping_fee",
                                      "total", "notes")}
         if out["status"] not in ("delivered", "cancelled", "returned") and out["promised_date"]:
             late = (self.today - date.fromisoformat(out["promised_date"])).days
@@ -437,7 +439,8 @@ class ToolBox:
         order = self._order_row(args.order_id)
         if args.amount <= 0:
             raise ToolError("invalid_arguments", "the amount must be positive")
-        return self.ledger.refund(order["id"], round(args.amount, 2), args.reason, order["total"])
+        return self.ledger.refund(order["id"], round(args.amount, 2), args.reason, order["total"],
+                                  account=args.customer_id.strip().upper())
 
     def _update_todo(self, args):
         self.todo = [i.model_dump() for i in args.items]

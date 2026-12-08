@@ -1,0 +1,17 @@
+{
+  "fetch": {
+    "fetch": "a70b458fb43a450e220e5446359edd1b78ffa36cef8b93a8e43f6893da551de3"
+  },
+  "meridian-ops": {
+    "calculate": "7959003b29d6014b28fc629547d8ff4641914b071b5efee42b6ad7696a1da4cb",
+    "cancel_order": "8222b22400123b40e9b102cf8990c686e0cd8cb3e6a9330c6e085278b9c3f735",
+    "check_stock": "026ebf1ecd120e0bdd480efffb446aff463106fb2868118029ff5c9bfd5427f9",
+    "draft_email": "d42744256f3c078ed7e290ebe3a12c983175d3c15fb889db1d280ea7d82638c3",
+    "find_orders": "207bfb69d6a4d2942030b73ff796a402e4e26d1769e09ff266a13da01ba08b5a",
+    "get_order": "f7764e5bcf105bdb709e682334fbe80a6c9642c052a62a9ea25ce6588dbeef1f",
+    "issue_refund": "7951a407f4f18b77d426874697fd118995e4e1d831573e025033a16e9f5e1d42",
+    "search_catalog": "f2c1a3429aab2c47e8b23c531a378489592fbce72aca92dfede413182b3db76e",
+    "search_policies": "74e4757f45b1c2f2f5dc8603512601c7ea8b23952889713bc40c28f89e276101",
+    "track_shipment": "9ed90b53ada63a5e6f694dfc53f1b458cd73a94657166f56026d8a0cfdbdea2d"
+  }
+}

@@ -3,12 +3,24 @@
     "meridian-ops": {
       "transport": "stdio",
       "command": "{python}",
-      "args": ["-m", "desk.mcp_server", "--transport", "stdio"]
+      "args": [
+        "-m",
+        "desk.mcp_server",
+        "--transport",
+        "stdio"
+      ]
     },
     "fetch": {
       "transport": "stdio",
       "command": "{python}",
-      "args": ["-m", "mcp_server_fetch"]
+      "args": [
+        "-m",
+        "mcp_server_fetch"
+      ],
+      "pin": {
+        "package": "mcp-server-fetch",
+        "version": "2026.11.11"
+      }
     }
   }
 }

@@ -78,11 +78,14 @@ class HarnessToolBox:
 
     def definitions(self, descriptions=None):
         own = [{"name": n, "description": DESCRIPTIONS[n], "input_schema": ARGS[n].model_json_schema()} for n in self.own]
-        return self.base.definitions(descriptions) + own
+        guard = self.harness.guard  # Challenge 14: tools outside the run's scopes are not even offered
+        return [d for d in self.base.definitions(descriptions) + own if not (guard and guard.hidden(d["name"]))]
 
     def run(self, name, raw_input):
         if name not in self.own:
-            return self.base.run(name, raw_input)
+            result = self.base.run(name, raw_input)
+            # Challenge 14: screen untrusted content at the source, before the context engine stores it
+            return self.harness.guard.screen(name, result) if self.harness.guard else result
         try:
             args = ARGS[name].model_validate(raw_input or {})
             content = self.harness.run_own(name, args)
@@ -99,8 +102,11 @@ class HarnessToolBox:
 
 class Harness:
     def __init__(self, permissions, approver, hooks=(), *, skills=None, sandbox=None, instructions="AGENTS.md",
-                 ledger=None, db_path="data/orders.db", max_stop_blocks=2):
+                 ledger=None, db_path="data/orders.db", max_stop_blocks=2, guard=None):
         self.permissions, self.approver, self.hooks = permissions, approver, list(hooks)
+        self.guard = guard  # Challenge 14: desk.guard.Guard (also runs as the last hook)
+        if guard is not None:
+            self.hooks.append(guard)
         self.skills, self.sandbox, self.ledger, self.db_path = skills, sandbox, ledger, db_path
         self.instructions_path = Path(instructions) if instructions else None
         self.max_stop_blocks = max_stop_blocks
@@ -119,12 +125,24 @@ class Harness:
     def system_addendum(self):
         text = self.instructions()
         return ((f"\n\nProject instructions ({self.instructions_path.name}):\n{text}" if text else "")
-                + (self.skills.prompt() if self.skills else "") + SELF_VERIFY_RULE)
+                + (self.skills.prompt() if self.skills else "") + SELF_VERIFY_RULE
+                + (self.guard.system_rules() if self.guard else ""))
 
     def start(self, run_id, state=None):
+        """Returns None, or why the run may not start (Challenge 14: per-user rate and spend limits)."""
         self.state = state or StopState(run_id=run_id)
         if self.ledger is not None:
             self.ledger.run_id = run_id
+        return self.guard.start(run_id) if self.guard else None
+
+    def limit_check(self, cost):
+        """Before every model call: None, or (stop reason, detail)."""
+        hit = self.guard.before_model(cost) if self.guard else None
+        return ("spend_limit", hit) if hit else None
+
+    def finish(self, cost):
+        if self.guard:
+            self.guard.finish(cost)
 
     # --- every tool call -----------------------------------------------------------------------------
     def call(self, name, raw_input, run_fn, step=0):
@@ -140,6 +158,8 @@ class Harness:
                 call.input = out["input"]
         if result is None:
             d = self.permissions.check(name, call.input)
+            if self.guard:
+                d = self.guard.adjust(name, call.input, d)
             call.decision, call.reason = d.decision, d.reason
             allowed = d.decision == "allow"
             if d.decision == "ask":
@@ -207,7 +227,8 @@ class Harness:
         return {"tool_calls": len(calls), "denied": sum(c.outcome == "denied" for c in calls),
                 "blocked": sum(c.outcome == "blocked" for c in calls),
                 "asked": sum(c.decision == "ask" for c in calls), "drafts": list(self.state.drafts),
-                "verification": self.verification, "mode": self.permissions.mode}
+                "verification": self.verification, "mode": self.permissions.mode,
+                **({"guard": self.guard.summary()} if self.guard else {})}
 
 
 def load_json(path):

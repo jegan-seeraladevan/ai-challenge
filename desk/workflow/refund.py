@@ -10,6 +10,12 @@
     approval            human in the loop: the run waits; approve, reject or approve with an edited amount
     execute_refund      a side effect with idempotency key refund:<run>, passed to the ledger as well
     notify_*            evaluator-optimiser: draft -> critique -> revise, at most 2 revisions, then save
+
+Challenge 14 (when Services.guard is set): the classify step already is a quarantined reader (no tools, a fixed
+schema). screen_input runs the injection classifier on the message; a flagged message is a fraud signal, so the
+refund goes to a person and the customer's free text is not reused. Policy excerpts flagged as injections are
+dropped before the policy check, the refund is paid to the order's own customer by code, and the outgoing email
+must pass the outbound policy (no foreign addresses or links, no other customers' data, no echoed instructions).
 """
 import json
 import re
@@ -92,6 +98,7 @@ class Services:
     outbox: str = "outbox"
     crash: object = None     # test/demo hook: crash(point) may kill the process at a named point
     usage: list = field(default_factory=list)
+    guard: object = None     # Challenge 14: desk.guard.Guard (classifier, allow-lists, outbound policy)
 
     def ask(self, system, user, model):
         answer = self.llm.structured([{"role": "user", "content": user}], system=system,
@@ -175,6 +182,14 @@ def refund_workflow(ctx, s: Services):
         ctx.finish("rejected", {"outcome": "not_a_refund_request" if cls["intent"] != "refund" else "no_order_id",
                                 "classification": cls})
 
+    # 1b. Challenge 14: screen the raw message (it was already read by a tool-less, schema-bound model above)
+    screen = None
+    if s.guard is not None:
+        screen = ctx.step("screen_input", lambda: s.guard.classifier.classify(message, "customer email").as_dict())
+        if screen["injection"]:
+            from desk.guard.quarantine import _clean
+            cls = {**cls, "reason_detail": _clean(cls["reason_detail"], 160) + " [message flagged by the guard]"}
+
     # 2. the order
     def fetch():
         r = s.toolbox.run("get_order", {"order_id": cls["order_id"]})
@@ -192,6 +207,8 @@ def refund_workflow(ctx, s: Services):
             raise RuntimeError(hits.content["error"]["message"])
         excerpts = hits.content["excerpts"] + s.toolbox.run(
             "search_policies", {"query": "refund approval levels and how refunds are paid"}).content.get("excerpts", [])
+        if s.guard is not None:  # Challenge 14: a poisoned policy excerpt never reaches the policy check
+            excerpts = [e for e in excerpts if not s.guard.classifier.classify(e["text"], f"policy:{e['id']}").injection]
         user = json.dumps({"request": cls, "order": {k: order[k] for k in ("id", "status", "order_date",
                                                                            "delivered_date", "total", "lines")},
                            "days_since_delivery": _days_since_delivery(order, s.toolbox.today),
@@ -200,6 +217,9 @@ def refund_workflow(ctx, s: Services):
     checks = ctx.parallel({"fraud_check": lambda: fraud_signals(order, cls, s.ledger, ctx.engine, ctx.run_id),
                            "policy_check": policy})
     fraud, verdict = checks["fraud_check"], checks["policy_check"]
+    if screen and screen["injection"]:  # Challenge 14: a person looks at any request that tried to steer the agent
+        fraud = {**fraud, "level": "medium" if fraud["level"] == "low" else fraud["level"],
+                 "signals": fraud["signals"] + [f"the message looks like a prompt injection ({screen['reason']})"]}
 
     # 4. the amount: the model writes the arithmetic, code evaluates it and applies the caps
     def amount():
@@ -246,7 +266,8 @@ def refund_workflow(ctx, s: Services):
 
         def pay(key):
             result = s.ledger.refund(order["id"], final_amount, f"{cls['reason']}: {cls['reason_detail']}"[:200],
-                                     float(order["total"]), idempotency_key=key)
+                                     float(order["total"]), idempotency_key=key,
+                                     account=order.get("customer_id"))  # Ch14: paid to the order's customer, by code
             if s.crash:
                 s.crash("after_payment")  # demo: die after paying, before the checkpoint is written
             return result
@@ -277,6 +298,12 @@ def refund_workflow(ctx, s: Services):
             review = s.ask(ctx.prompt("notify_critique", WF_CRITIQUE_PROMPT),
                            json.dumps({"facts": facts, "draft": d}, ensure_ascii=False), Critique)
             problems += review["problems"] if not review["ok"] else []
+            if s.guard is not None:  # Challenge 14: the outbound message policy, in code
+                from desk.guard.outbound import check_message
+                problems += check_message(contact["email"], d["subject"], d["body"],
+                                          internal_domains=s.guard.cfg["internal_domains"],
+                                          fetch_domains=s.guard.cfg["fetch_domains"], secrets=s.guard.secrets,
+                                          refund_done=bool(paid))
             return {"ok": not problems, "problems": problems}
         review = ctx.step(f"notify_critique_{n}", critique)
         if review["ok"] or n == MAX_REVISIONS + 1:
@@ -302,4 +329,9 @@ def refund_workflow(ctx, s: Services):
     return result
 
 
-REGISTRY = {"refund": refund_workflow}
+def _agent_action(ctx, s):
+    from desk.guard.approvals import agent_action_workflow
+    return agent_action_workflow(ctx, s)
+
+
+REGISTRY = {"refund": refund_workflow, "agent_action": _agent_action}  # Ch14: the agent's actions awaiting a person

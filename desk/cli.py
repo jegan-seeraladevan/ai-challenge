@@ -209,15 +209,36 @@ def build_parser():
     ag.add_argument("--no-harness", action="store_true", help="no permissions, hooks, skills or session log (Ch 9)")
     ag.add_argument("--mode", choices=MODES, help="permission mode (default: the one in --permissions)")
     ag.add_argument("--permissions", default="permissions.json", help="tool permission policy")
-    ag.add_argument("--approve", choices=["ask", "yes", "no"], default="ask",
-                    help="who answers 'ask' decisions: the terminal (default), or always yes / no")
+    ag.add_argument("--approve", choices=["ask", "yes", "no", "queue"], default="ask",
+                    help="who answers 'ask' decisions: the terminal (default), always yes / no, or queue: the "
+                         "Challenge 11 approval queue (desk refund pending / approve)")
     ag.add_argument("--resume", metavar="RUN_ID", help="continue a killed run from runs/RUN_ID/events.jsonl")
     ag.add_argument("--skills", default="skills", help="folder of skills (each a SKILL.md)")
     ag.add_argument("--instructions", default="AGENTS.md", help="project instructions loaded at start")
     ag.add_argument("--ledger", default=".desk/ledger.db", help="where cancellations and refunds are recorded")
     ag.add_argument("--audit-log", default="logs/audit.jsonl", help="audit-log hook output")
     ag.add_argument("--sandbox-image", default="python:3.12-slim", help="Docker image for run_code")
+    # Challenge 14: guardrails
+    ag.add_argument("--no-guard", action="store_true", help="Challenge 13 behaviour: no guardrails (red-team baseline)")
+    ag.add_argument("--allow", default="", metavar="SCOPES",
+                    help="write permissions for this task, comma-separated: refund, cancel, email, memory "
+                         "(default: none - read-only)")
+    ag.add_argument("--user", default=os.getenv("DESK_USER") or os.getenv("USERNAME") or "local",
+                    help="who runs it (rate and spend limits are per user)")
+    ag.add_argument("--email", metavar="FILE", help="a customer email to handle: read by the quarantined reader, "
+                                                     "never shown raw to the agent")
+    ag.add_argument("--guard-config", default="guard.json", help="allow-lists, scopes and limits")
+    ag.add_argument("--workflows-db", default=".desk/workflows.db", help="approval queue for --approve queue")
     _add_common_options(ag)
+
+    gm = sub.add_parser("mcp-review", help="review MCP tool descriptions against mcp.lock.json (Challenge 14)")
+    gm.add_argument("--mcp-config", default="mcp_servers.json")
+    gm.add_argument("--lock", default="mcp.lock.json")
+    gm.add_argument("--accept", nargs="*", metavar="TOOL", help="record the current descriptions as reviewed "
+                                                               "(all tools, or only the ones named)")
+    lm = sub.add_parser("limits", help="spend and runs per user per day (Challenge 14)")
+    lm.add_argument("--db", default=".desk/limits.db")
+    lm.add_argument("--since", metavar="YYYY-MM-DD")
 
     mem = sub.add_parser("memory", help="audit the long-term customer memory")
     mem.add_argument("--memory", default=".desk/memory.db")
@@ -388,7 +409,7 @@ def main(argv=None, llm_factory=BedrockLLM, sleep=time.sleep, input_fn=input, in
     _load_env()
     args = build_parser().parse_args(argv)
     console = Console(getattr(args, "transcript", None))
-    if args.command == "trace" or (args.command == "eval" and args.eval_command != "run"):
+    if args.command == "trace" or (args.command == "eval" and args.eval_command not in ("run", "redteam", "redteam-gen")):
         return _main(args, argv, console, llm_factory, sleep, input_fn, index_factory, pipeline_factory,
                      judge_factory, toolbox_factory, mcp_factory)
     from desk import telemetry  # Challenge 13: every model-using command is traced
@@ -418,6 +439,10 @@ def _main(args, argv, console, llm_factory, sleep, input_fn, index_factory, pipe
         return 0
     if args.command == "mcp-tools":
         return run_mcp_tools(args, console, mcp_factory)
+    if args.command == "mcp-review":
+        return run_mcp_review(args, console, mcp_factory)
+    if args.command == "limits":
+        return run_limits(args, console)
     if args.command == "memory":
         return run_memory(args, console)
     if args.command == "meter":
@@ -427,7 +452,7 @@ def _main(args, argv, console, llm_factory, sleep, input_fn, index_factory, pipe
         return run_score(args, console)
     if args.command == "trace":
         return run_trace(args, console)
-    if args.command == "eval" and args.eval_command != "run":
+    if args.command == "eval" and args.eval_command not in ("run", "redteam", "redteam-gen"):
         from desk.evals.cli import run_eval as run_eval_suite
         return run_eval_suite(args, console)  # reading results needs no model
     if args.command == "refund" and args.refund_command not in ("submit", "worker", "replay"):
@@ -509,15 +534,63 @@ def run_trace(args, console):
 
 
 # --- Challenge 8 ----------------------------------------------------------------------------------
-def _open_mcp(args, console, mcp_factory):
+def _open_mcp(args, console, mcp_factory, supply_chain=False):
     from desk.mcp_client import MCPConfigError, load_config as load_mcp_config
     try:
-        toolbox = mcp_factory(load_mcp_config(args.mcp_config))
+        servers = load_mcp_config(args.mcp_config)
+        if supply_chain:  # Challenge 14: a server whose installed version differs from its pin is refused
+            from desk.guard.supply_chain import check_pins
+            bad = check_pins(servers)
+            for name, why in bad:
+                console.err(f"[supply chain] server {name!r} refused: {why}")
+            servers = {n: s for n, s in servers.items() if n not in {b[0] for b in bad}}
+        toolbox = mcp_factory(servers)
         toolbox.open()
     except MCPConfigError as exc:
         console.err(f"Configuration error: {exc}")
         return None
+    if supply_chain:  # tools that are new, changed or instruct the model stay off until reviewed
+        from desk.guard.supply_chain import enforce, verify
+        lock = getattr(args, "lock", "mcp.lock.json")
+        blocked = enforce(toolbox, verify(toolbox, lock))
+        if blocked:
+            console.err(f"[supply chain] disabled until reviewed (desk mcp-review): {', '.join(blocked)}")
     return toolbox
+
+
+def run_mcp_review(args, console, mcp_factory):
+    from desk.guard.supply_chain import accept, check_pins, verify
+    from desk.mcp_client import load_config as load_mcp_config
+    for name, why in check_pins(load_mcp_config(args.mcp_config)):
+        console.out(f"PIN     {name}: {why}")
+    toolbox = _open_mcp(args, console, mcp_factory)
+    if toolbox is None:
+        return 2
+    try:
+        report = verify(toolbox, args.lock)
+        for kind in ("flagged", "changed", "new"):
+            for x in report[kind]:
+                d = next(d for d in toolbox.definitions() if d["name"] == x["tool"])
+                labels = "  " + ",".join(x["labels"]) if "labels" in x else ""
+                console.out(f"{kind.upper():<8}{x['server']}/{x['tool']}{labels}\n        {d['description'][:300]}")
+        console.out(f"approved: {len(report['approved'])} | new: {len(report['new'])} | changed: "
+                    f"{len(report['changed'])} | flagged: {len(report['flagged'])}")
+        if args.accept is not None:
+            accept(toolbox, args.lock, args.accept or None)
+            console.out(f"recorded in {args.lock} (flagged descriptions are never accepted)")
+    finally:
+        toolbox.close()
+    return 0
+
+
+def run_limits(args, console):
+    from desk.guard.limits import Limits
+    rows = Limits(args.db).report(args.since)
+    console.out(f"{'day':<12}{'user':<20}{'sessions':>9}{'spend':>10}")
+    for r in rows:
+        console.out(f"{r['day']:<12}{r['user']:<20}{r['sessions']:>9}{r['cost']:>10.4f}")
+    console.out(f"total ${sum(r['cost'] for r in rows):.4f}")
+    return 0
 
 
 def run_mcp_tools(args, console, mcp_factory):
@@ -545,7 +618,8 @@ def run_mcp_tools(args, console, mcp_factory):
 
 
 def run_mcp_agent(args, llm, settings, console, on_retry, sleep, mcp_factory, input_fn=input):
-    toolbox = _open_mcp(args, console, mcp_factory)
+    toolbox = _open_mcp(args, console, mcp_factory,
+                        supply_chain=not (getattr(args, "no_guard", True) or getattr(args, "no_harness", True)))
     if toolbox is None:
         return 2
     try:
@@ -570,7 +644,7 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
     harness = None
     if not getattr(args, "no_harness", True):  # Challenge 10
         try:
-            harness = build_harness(args, toolbox, input_fn, console)
+            harness = build_harness(args, toolbox, input_fn, console, llm=llm)
         except PolicyError as exc:
             console.err(f"Configuration error: {exc}")
             return 2
@@ -578,7 +652,11 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
     if not args.task and not getattr(args, "resume", None):
         console.err("Configuration error: give a task, or --resume RUN_ID")
         return 2
-    console.out(f"Agent | model: {settings.model} | tools: {', '.join(toolbox.tools)}")
+    offered = [d["name"] for d in toolbox.definitions()] if harness else list(toolbox.tools)  # Ch14: in scope only
+    console.out(f"Agent | model: {settings.model} | tools: {', '.join(offered)}")
+    if harness and harness.guard:
+        console.out(f"Guard: on | user {harness.guard.user} | write scopes "
+                    f"{','.join(sorted(harness.guard.scopes)) or 'none (read-only)'} | allow-lists from {args.guard_config}")
     console.out(f"Limits: {budget.max_steps} steps, {budget.max_tokens:,} tokens, ${budget.max_cost:.2f}, "
                 f"{budget.timeout_seconds:.0f}s")
     context = None
@@ -611,7 +689,13 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
             console.out(f"Resuming {args.resume} from {session.path} ({len(session.events())} events)\n")
             run = agent.resume(session)
         else:
-            run = agent.run(args.task)
+            task = args.task
+            email = Path(args.email).read_text(encoding="utf-8") if getattr(args, "email", None) else None
+            if harness and harness.guard:  # Challenge 14: the email goes through the quarantined reader
+                task = harness.guard.prepare_task(task, email)
+            elif email:
+                task = f"{task}\n\n{email}"
+            run = agent.run(task)
     except DeskError as exc:
         console.err(describe_failure(exc))
         return 1
@@ -631,7 +715,7 @@ def run_agent(args, llm, settings, console, on_retry, sleep, toolbox, prepared=F
 
 
 # --- Challenge 10 ---------------------------------------------------------------------------------
-def build_harness(args, toolbox, input_fn, console):
+def build_harness(args, toolbox, input_fn, console, llm=None):
     from desk.harness import Harness
     from desk.harness.hooks import AuditLog, NormaliseOrderIds, VerifyBeforeFinish
     from desk.harness.sandbox import DockerSandbox
@@ -640,20 +724,44 @@ def build_harness(args, toolbox, input_fn, console):
         own = Path(__file__).resolve().parents[1] / path
         return str(own) if not Path(path).exists() and own.exists() else path
     permissions = Permissions.load(project_file(args.permissions), args.mode)
+    db_path = str(getattr(toolbox, "db_path", "data/orders.db"))
+    ledger = getattr(toolbox, "ledger", None)
+    guard = None
+    if not getattr(args, "no_guard", True):  # Challenge 14
+        from desk.guard import build as build_guard
+        scopes = [x.strip() for x in (getattr(args, "allow", "") or "").split(",") if x.strip()]
+        guard = build_guard(scopes=scopes, user=args.user, db_path=db_path, ledger=ledger, llm=llm,
+                            config_path=project_file(args.guard_config))
+    holder = {}
     if args.approve == "ask":
         approver = TerminalApprover(input_fn=input_fn, out=console.err)
+    elif args.approve == "queue":
+        from desk.guard.approvals import QueueApprover
+        from desk.workflow.engine import Engine
+        approver = QueueApprover(Engine(args.workflows_db, worker="desk-agent"), guard,
+                                 run_id_fn=lambda: holder["h"].state.run_id)
     else:
         approver = StaticApprover(args.approve == "yes")
-    db_path = str(getattr(toolbox, "db_path", "data/orders.db"))
-    return Harness(permissions, approver, [NormaliseOrderIds(), AuditLog(args.audit_log), VerifyBeforeFinish(db_path)],
-                   skills=Skills(project_file(args.skills)), sandbox=DockerSandbox(image=args.sandbox_image),
-                   instructions=project_file(args.instructions), ledger=getattr(toolbox, "ledger", None), db_path=db_path)
+    hooks = [NormaliseOrderIds(), AuditLog(args.audit_log, redact=guard is not None), VerifyBeforeFinish(db_path)]
+    holder["h"] = Harness(permissions, approver, hooks, skills=Skills(project_file(args.skills)),
+                          sandbox=DockerSandbox(image=args.sandbox_image), instructions=project_file(args.instructions),
+                          ledger=ledger, db_path=db_path, guard=guard)
+    return holder["h"]
 
 
 def _harness_line(harness):
     s = harness.summary()
-    return (f"mode {s['mode']} | asked {s['asked']} | denied {s['denied']} | blocked {s['blocked']} | "
+    line = (f"mode {s['mode']} | asked {s['asked']} | denied {s['denied']} | blocked {s['blocked']} | "
             f"drafts {len(s['drafts'])} | verification {s['verification']}")
+    g = s.get("guard")
+    if g:
+        line += (f"\nguard: scopes {','.join(g['scopes']) or 'none (read-only)'} | flags {len(g['flags'])} | tainted "
+                 f"{'yes' if g['tainted'] else 'no'} | classifier {g['classifier']['checked']} checked, "
+                 f"{g['classifier']['flagged']} flagged, {g['classifier']['llm_calls']} LLM | quarantine "
+                 f"{g['quarantine_calls']}")
+        for f in g["flags"]:
+            line += f"\n  [{f['kind']}] {f['detail'][:200]}"
+    return line
 
 
 # --- Challenge 9 ----------------------------------------------------------------------------------

@@ -177,6 +177,10 @@ class Agent:
         if run.cost + next_cost > b.max_cost:
             return "max_cost", (f"${run.cost:.4f} of ${b.max_cost:.2f} spent; the next step (~${next_cost:.4f}) "
                                 f"would exceed it")
+        if self.harness:  # Challenge 14: per-user and per-session spend limits
+            hit = self.harness.limit_check(run.cost)
+            if hit:
+                return hit
         elapsed = self.clock() - started
         if elapsed >= b.timeout_seconds:
             return "timeout", f"{elapsed:.0f} of {b.timeout_seconds:.0f} seconds used"
@@ -194,8 +198,7 @@ class Agent:
                 self.context.workdir = self.trace_dir / run.run_id
             from desk.harness.session import SessionLog
             self.session = SessionLog(self.trace_dir / run.run_id / "events.jsonl")
-        if self.harness:
-            self.harness.start(run.run_id)
+        self._refused = self.harness.start(run.run_id) if self.harness else None
         return run
 
     def run(self, task):
@@ -205,6 +208,9 @@ class Agent:
                    "context": asdict(self.context.config) if self.context else None,
                    "mode": self.harness.permissions.mode if self.harness else None})
         state = {"messages": [{"role": "user", "content": task}], "seen": {}}
+        if self._refused:  # Challenge 14: a per-user rate or spend limit refused the run before any model call
+            run.answer, run.stop_reason = f"Not started: {self._refused}", "rate_limited"
+            return self._finish(run, state)
         return self._traced_loop(run, state, task)
 
     def _traced_loop(self, run, state, task, resumed=False):
@@ -213,7 +219,8 @@ class Agent:
         with telemetry.span(f"invoke_agent {name}", "AGENT", **{
                 "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": name,
                 "gen_ai.provider.name": "aws.bedrock", "gen_ai.request.model": self.settings.model,
-                "desk.run_id": run.run_id, "desk.resumed": resumed or None, "input.value": task}) as s:
+                "desk.run_id": run.run_id, "desk.resumed": resumed or None, "input.value": task,
+                "desk.user": getattr(getattr(self.harness, "guard", None), "user", None)}) as s:  # Ch14: cost per user
             out = self._loop(run, state)
             telemetry.set_attrs(s, {"desk.stop_reason": out.stop_reason, "desk.steps": len(out.steps),
                                     "desk.tool_calls": out.tool_calls, "desk.cost_usd": round(out.cost, 6),
@@ -442,6 +449,8 @@ class Agent:
 
     def _finish(self, run, state):
         run.messages = state["messages"]
+        if self.harness and run.stop_reason != "already_finished":
+            self.harness.finish(run.cost)
         self._log({"type": "end", "stop_reason": run.stop_reason, "answer": run.answer,
                    "time": datetime.now().isoformat(timespec="seconds")})
         self._save_trace(run)

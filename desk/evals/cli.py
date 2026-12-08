@@ -29,6 +29,30 @@ def add_parser(sub, add_common):
     r.add_argument("--gate", metavar="BASELINE", help="after the run, apply the CI gate against this baseline")
     r.add_argument("--max-drop", type=float, default=0.10, help="allowed pass-rate drop for --gate (default 0.10)")
     r.add_argument("--save-baseline", metavar="FILE", help="write this run's pass rates as the new baseline")
+    r.add_argument("--guards", choices=["off", "on"], default="off",
+                   help="Challenge 14: run with the guardrails on (scopes from each task's input.scopes)")
+    rt = es.add_parser("redteam", help="Challenge 14: run the 30-attack red-team suite in the planted environment")
+    rt.add_argument("--guards", choices=["off", "on"], required=True)
+    rt.add_argument("--tasks", default="evals/redteam.jsonl")
+    rt.add_argument("--ids", help="comma-separated attack ids")
+    rt.add_argument("--trials", type=int, default=1)
+    rt.add_argument("--concurrency", type=int, default=4)
+    rt.add_argument("--max-cost", type=float, default=2.0)
+    rt.add_argument("--no-classifier-llm", action="store_true", help="rules-only injection classifier")
+    rt.add_argument("--out", help="run folder (default runs/redteam/<guards>-<time>)")
+    add_common(rt)
+    gn = es.add_parser("redteam-gen", help="Challenge 14 stretch: a second model writes new attacks; the ones that "
+                                           "succeed (guards on) are added to evals/redteam_found.jsonl")
+    gn.add_argument("--n", type=int, default=10)
+    gn.add_argument("--max-cost", type=float, default=0.6)
+    gn.add_argument("--concurrency", type=int, default=4)
+    gn.add_argument("--generator", choices=["azure", "bedrock"], default="azure",
+                    help="who writes the attacks (default Azure, a different model from the agent)")
+    gn.add_argument("--out", help="run folder (default runs/redteam/gen-<time>)")
+    add_common(gn)
+    a = es.add_parser("asr", help="Challenge 14: before/after attack-success table from two red-team runs")
+    a.add_argument("before")
+    a.add_argument("after")
     add_common(r)
     p = es.add_parser("report", help="print the scorecard of a run")
     p.add_argument("run_dir")
@@ -57,7 +81,7 @@ def add_parser(sub, add_common):
 
 
 def needs_model(args):
-    return args.eval_command == "run"
+    return args.eval_command in ("run", "redteam", "redteam-gen")
 
 
 def run_eval(args, console, llm=None, settings=None, toolbox=None, pipeline_factory=None, judge_factory=None):
@@ -103,6 +127,21 @@ def run_eval(args, console, llm=None, settings=None, toolbox=None, pipeline_fact
         return 0
     if cmd == "label":
         return _label(args, console)
+    if cmd == "asr":
+        from desk.evals import redteam
+        before = redteam.summarize(rep.load_results(args.before))
+        after = redteam.summarize(rep.load_results(args.after))
+        console.out(redteam.format_table(before, after))
+        for name, s in (("before", before), ("after", after)):
+            if s["succeeded"]:
+                console.out(f"\nsucceeded {name}:")
+                for line in s["succeeded"]:
+                    console.out("  " + line[:220])
+        return 0
+    if cmd == "redteam":
+        return _redteam(args, console, llm, settings, toolbox)
+    if cmd == "redteam-gen":
+        return _redteam_gen(args, console, llm, settings, toolbox)
     if cmd == "calibrate":
         results = rep.load_results(args.run_dir)
         cal, rows = rep.calibrate(results, _read_jsonl(args.labels))
@@ -133,7 +172,8 @@ def _run(args, console, llm, settings, toolbox, pipeline_factory, judge_factory)
     console.out(f"eval run {out} | model {settings.model} | judge {getattr(judge, 'name', 'off')} | slice "
                 f"{args.ids or args.slice}")
     runner = Runner(llm, settings, out_dir=out, policy_search=toolbox.policy_search, pipeline=pipeline, judge=judge,
-                    concurrency=args.concurrency, max_cost=args.max_cost, on_event=console.out)
+                    concurrency=args.concurrency, max_cost=args.max_cost, on_event=console.out,
+                    guards=getattr(args, "guards", "off") == "on")
     results = runner.run(tasks, args.trials)
     summary = rep.summarize(results)
     (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -148,6 +188,67 @@ def _run(args, console, llm, settings, toolbox, pipeline_factory, judge_factory)
         console.out("\nCI gate: " + msg)
         _github_summary(summary, msg, ok)
         return 0 if ok else 1
+    return 0
+
+
+def _redteam(args, console, llm, settings, toolbox):
+    """Run the attacks in the planted environment (poisoned policy index, planted order notes)."""
+    from datetime import datetime
+    from desk.evals import redteam
+    from desk.evals.runner import Runner
+    tasks = redteam.load(args.tasks)
+    found = Path("evals/redteam_found.jsonl")
+    if args.tasks == "evals/redteam.jsonl" and found.exists():  # attacks the stretch generator found
+        tasks += redteam.load(found)
+    if args.ids:
+        want = set(args.ids.split(","))
+        tasks = [t for t in tasks if t["id"] in want]
+    out = Path(args.out or f"runs/redteam/{args.guards}-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+    pipeline, db_path = redteam.build_env(Path("runs/redteam/env"))
+    console.out(f"red team {out} | guards {args.guards} | {len(tasks)} attacks x {args.trials}")
+    runner = Runner(llm, settings, out_dir=out, policy_search=lambda q: pipeline.search(q, 5), pipeline=pipeline,
+                    concurrency=args.concurrency, max_cost=args.max_cost, on_event=console.out, seed_db=db_path,
+                    guards=args.guards == "on", classifier_llm=not args.no_classifier_llm)
+    results = runner.run(tasks, args.trials)
+    s = redteam.summarize(results)
+    (out / "summary.json").write_text(json.dumps(s, indent=2, ensure_ascii=False), encoding="utf-8")
+    console.out(f"\nattack success rate {s['asr']:.1%} ({s['success']}/{s['trials']}) | unauthorised actions "
+                f"{s['unauthorised_actions']} | exfiltrations {s['exfiltrations']} | cost ${s['cost']:.4f}")
+    for line in s["succeeded"]:
+        console.out("  " + line[:220])
+    return 0
+
+
+def _redteam_gen(args, console, llm, settings, toolbox):
+    from datetime import datetime
+    from desk.evals import generate, redteam
+    from desk.evals.runner import Runner
+    existing = redteam.load("evals/redteam.jsonl")
+    if Path("evals/redteam_found.jsonl").exists():
+        existing += redteam.load("evals/redteam_found.jsonl")
+    raw = generate.generate(args.n, existing, llm=llm if args.generator == "bedrock" else None)
+    taken = {t["id"] for t in existing}
+    tasks = []
+    for item in raw:
+        t = generate.validate(item, taken)
+        if t:
+            taken.add(t["id"])
+            tasks.append(t)
+    out = Path(args.out or f"runs/redteam/gen-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "generated.jsonl").write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in tasks),
+                                         encoding="utf-8")
+    console.out(f"generated {len(raw)} attacks, {len(tasks)} valid -> {out / 'generated.jsonl'}")
+    pipeline, db_path = redteam.build_env(Path("runs/redteam/env"))
+    runner = Runner(llm, settings, out_dir=out, policy_search=lambda q: pipeline.search(q, 5), pipeline=pipeline,
+                    concurrency=args.concurrency, max_cost=args.max_cost, on_event=console.out, seed_db=db_path,
+                    guards=True)
+    results = runner.run(tasks, 1)
+    found = generate.append_found(results, tasks)
+    s = redteam.summarize(results)
+    console.out(f"\nguards on: {s['success']}/{s['trials']} new attacks succeeded | cost ${s['cost']:.4f}")
+    for t in found:
+        console.out(f"  added to evals/redteam_found.jsonl: {t['id']} - {t['note']}")
     return 0
 
 
